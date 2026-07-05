@@ -1,0 +1,129 @@
+import { EventEmitter } from 'node:events';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { createMonitor } from '../../core/domain/Monitor.js';
+
+const execFileAsync = promisify(execFile);
+
+function parseHyprctlMonitors(output) {
+  try {
+    const parsed = JSON.parse(output);
+    if (!Array.isArray(parsed)) return [];
+
+    return parsed.map((monitor) => createMonitor({
+      id: monitor.name,
+      name: monitor.name,
+      description: monitor.description,
+      width: monitor.width,
+      height: monitor.height,
+      scale: monitor.scale,
+      refreshRate: monitor.refreshRate,
+      activeWorkspace: monitor.activeWorkspace?.name ?? null,
+      isPrimary: monitor.focused === true
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function createHyprlandService({ pollInterval = 2500 } = {}) {
+  const events = new EventEmitter();
+  let running = false;
+  let eventsProc = null;
+  let pollTimer = null;
+  let lastSnapshot = null;
+
+  async function listMonitors() {
+    try {
+      const { stdout } = await execFileAsync('hyprctl', ['monitors', '-j']);
+      return parseHyprctlMonitors(stdout);
+    } catch {
+      return [];
+    }
+  }
+
+  async function snapshotAndEmitIfChanged() {
+    const monitors = await listMonitors();
+    const serialized = JSON.stringify(monitors);
+    if (serialized !== lastSnapshot) {
+      lastSnapshot = serialized;
+      events.emit('changed', monitors);
+    }
+    return monitors;
+  }
+
+  function startEventsStream() {
+    try {
+      eventsProc = spawn('hyprctl', ['events', '-j']);
+    } catch (e) {
+      eventsProc = null;
+      return false;
+    }
+
+    if (!eventsProc || !eventsProc.stdout) return false;
+
+    let buffer = '';
+    eventsProc.stdout.on('data', (data) => {
+      buffer += String(data);
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop();
+      for (const line of lines) {
+        try {
+          const obj = JSON.parse(line);
+          // Emit on any relevant event types
+          const t = obj?.type ?? obj?.event ?? null;
+          if (t && (String(t).toLowerCase().includes('monitor') || String(t).toLowerCase().includes('workspace') || String(t).toLowerCase().includes('display'))) {
+            void snapshotAndEmitIfChanged();
+          }
+        } catch {
+          // ignore non-json lines
+        }
+      }
+    });
+
+    eventsProc.on('exit', () => {
+      eventsProc = null;
+      if (running) {
+        // fallback to polling if events stream dies
+        pollTimer = setInterval(snapshotAndEmitIfChanged, pollInterval);
+      }
+    });
+
+    return true;
+  }
+
+  async function start() {
+    if (running) return;
+    running = true;
+
+    // initial snapshot
+    await snapshotAndEmitIfChanged();
+
+    const ok = startEventsStream();
+    if (!ok) {
+      pollTimer = setInterval(snapshotAndEmitIfChanged, pollInterval);
+    }
+  }
+
+  function stop() {
+    running = false;
+    if (eventsProc) {
+      try {
+        eventsProc.kill('SIGTERM');
+      } catch {}
+      eventsProc = null;
+    }
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  return {
+    listMonitors,
+    start,
+    stop,
+    on: (ev, h) => events.on(ev, h),
+    off: (ev, h) => events.off(ev, h)
+  };
+}
