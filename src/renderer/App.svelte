@@ -46,6 +46,11 @@
   let previewPropValues = {};
   let pageIndex = 0;
   let pageSize = 24;
+  let collapsedSections = { search: false, status: false, monitors: false, diagnostics: false };
+
+  function toggleSection(name) {
+    collapsedSections = { ...collapsedSections, [name]: !collapsedSections[name] };
+  }
 
   function goToPage(page) {
     const total = Math.ceil(filteredLibrary().length / pageSize);
@@ -201,77 +206,106 @@
       </div>
     </div>
 
-    <section class="panel compact">
-      <div class="panel-head">
+    <section class="panel compact section-collapse">
+      <button class="section-toggle" on:click={() => toggleSection('search')}>
+        <span class="chevron" class:chevron-open={!collapsedSections.search}>▶</span>
         <h2>Search &amp; filter</h2>
-        <button class="btn-sm" on:click={refreshAll}>Refresh</button>
-      </div>
-      <input bind:value={search} placeholder="Name, author, tag, type" />
-      <div class="action-row">
-        <button class="btn-sm" on:click={forceReindex} disabled={reindexing}>Reindex</button>
-        {#if lastIndexedAt}
-          <small class="muted">{new Date(lastIndexedAt).toLocaleString()}</small>
-        {/if}
-      </div>
-    </section>
-
-    <section class="panel compact">
-      <h2>Status</h2>
-      <p>{status}</p>
-    </section>
-
-    <section class="panel compact">
-      <h2>Monitors</h2>
-      {#if state.monitors.length > 0}
-        {#each state.monitors as monitor}
-          <div class="monitor-row">
-            <strong>{monitor.name}</strong>
-            <span>{monitor.width}x{monitor.height}</span>
+      </button>
+      {#if !collapsedSections.search}
+        <div class="section-body">
+          <input bind:value={search} placeholder="Name, author, tag, type" />
+          <div class="action-row">
+            <button class="btn-sm" on:click={refreshAll}>Refresh</button>
+            <button class="btn-sm" on:click={forceReindex} disabled={reindexing}>Reindex</button>
+            {#if lastIndexedAt}
+              <small class="muted">{new Date(lastIndexedAt).toLocaleString()}</small>
+            {/if}
           </div>
-        {/each}
-      {:else}
-        <p class="muted">Waiting for Hyprland monitor data.</p>
+        </div>
       {/if}
     </section>
 
-    <section class="panel compact diagnostic-panel">
-      <div class="panel-head">
-        <h2>Diagnostics</h2>
-        <span>{diagnostics.monitorState ?? 'unknown'}</span>
-      </div>
+    <section class="panel compact section-collapse">
+      <button class="section-toggle" on:click={() => toggleSection('status')}>
+        <span class="chevron" class:chevron-open={!collapsedSections.status}>▶</span>
+        <h2>Status</h2>
+      </button>
+      {#if !collapsedSections.status}
+        <div class="section-body">
+          <p>{status}</p>
+          <label class="toggle-row">
+            <span>Pause on fullscreen</span>
+            <input type="checkbox" checked={state.settings?.pauseOnFullscreen !== false} on:change={(e) => bridge.updateSettings({ pauseOnFullscreen: e.target.checked })} />
+          </label>
+        </div>
+      {/if}
+    </section>
 
-      {#if diagnostics.wallpaper?.lastApplyTrace}
-        <div class="diag-row">
-          <span>Backend</span>
-          <strong>{diagnostics.wallpaper.lastApplyTrace.backend ?? 'none'}</strong>
+    <section class="panel compact section-collapse">
+      <button class="section-toggle" on:click={() => toggleSection('monitors')}>
+        <span class="chevron" class:chevron-open={!collapsedSections.monitors}>▶</span>
+        <h2>Monitors</h2>
+      </button>
+      {#if !collapsedSections.monitors}
+        <div class="section-body">
+          {#if state.monitors.length > 0}
+            {#each state.monitors as monitor}
+              <div class="monitor-row">
+                <strong>{monitor.name}</strong>
+                <span>{monitor.width}x{monitor.height}</span>
+              </div>
+            {/each}
+          {:else}
+            <p class="muted">Waiting for Hyprland monitor data.</p>
+          {/if}
         </div>
-        <div class="diag-row">
-          <span>Assets dir</span>
-          <strong>{diagnostics.wallpaper.lastApplyTrace.assetsDir ?? 'none'}</strong>
+      {/if}
+    </section>
+
+    <section class="panel compact diagnostic-panel section-collapse">
+      <button class="section-toggle" on:click={() => toggleSection('diagnostics')}>
+        <span class="chevron" class:chevron-open={!collapsedSections.diagnostics}>▶</span>
+        <div class="panel-head">
+          <h2>Diagnostics</h2>
+          <span class="diag-badge">{diagnostics.monitorState ?? 'unknown'}</span>
         </div>
-        <div class="diag-row">
-          <span>Wallpaper</span>
-          <strong>{diagnostics.wallpaper.lastApplyTrace.selectedWallpaperId ?? 'none'}</strong>
+      </button>
+      {#if !collapsedSections.diagnostics}
+        <div class="section-body">
+          {#if diagnostics.wallpaper?.lastApplyTrace}
+            <div class="diag-row">
+              <span>Backend</span>
+              <strong>{diagnostics.wallpaper.lastApplyTrace.backend ?? 'none'}</strong>
+            </div>
+            <div class="diag-row">
+              <span>Assets dir</span>
+              <strong>{diagnostics.wallpaper.lastApplyTrace.assetsDir ?? 'none'}</strong>
+            </div>
+            <div class="diag-row">
+              <span>Wallpaper</span>
+              <strong>{diagnostics.wallpaper.lastApplyTrace.selectedWallpaperId ?? 'none'}</strong>
+            </div>
+            <div class="diag-row">
+              <span>Asset path</span>
+              <strong>{diagnostics.wallpaper.lastApplyTrace.assetPath ?? 'none'}</strong>
+            </div>
+            <div class="diag-row">
+              <span>Outputs</span>
+              <strong>{formatArray(diagnostics.wallpaper.lastApplyTrace.outputs)}</strong>
+            </div>
+            <div class="diag-row">
+              <span>Args</span>
+              <strong>{formatArray(diagnostics.wallpaper.lastApplyTrace.args)}</strong>
+            </div>
+            <div class="diag-row">
+              <span>Result</span>
+              <strong>{diagnostics.wallpaper.lastApplyTrace.result?.reason ?? (diagnostics.wallpaper.lastApplyTrace.result?.started ? 'started' : 'none')}</strong>
+            </div>
+            <small class="muted">{diagnostics.wallpaper.lastApplyTrace.timestamp}</small>
+          {:else}
+            <p class="muted">No diagnostics yet. Apply a wallpaper to capture a trace.</p>
+          {/if}
         </div>
-        <div class="diag-row">
-          <span>Asset path</span>
-          <strong>{diagnostics.wallpaper.lastApplyTrace.assetPath ?? 'none'}</strong>
-        </div>
-        <div class="diag-row">
-          <span>Outputs</span>
-          <strong>{formatArray(diagnostics.wallpaper.lastApplyTrace.outputs)}</strong>
-        </div>
-        <div class="diag-row">
-          <span>Args</span>
-          <strong>{formatArray(diagnostics.wallpaper.lastApplyTrace.args)}</strong>
-        </div>
-        <div class="diag-row">
-          <span>Result</span>
-          <strong>{diagnostics.wallpaper.lastApplyTrace.result?.reason ?? (diagnostics.wallpaper.lastApplyTrace.result?.started ? 'started' : 'none')}</strong>
-        </div>
-        <small class="muted">{diagnostics.wallpaper.lastApplyTrace.timestamp}</small>
-      {:else}
-        <p class="muted">No diagnostics yet. Apply a wallpaper to capture a trace.</p>
       {/if}
     </section>
 

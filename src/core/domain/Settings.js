@@ -12,6 +12,7 @@ export function createDefaultSettings() {
     particles: true,
     speed: 1,
     renderMode: 'auto',
+    pauseOnFullscreen: true,
     wallpaperProperties: {}
   };
 }

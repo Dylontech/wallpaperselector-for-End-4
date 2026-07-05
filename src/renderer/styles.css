@@ -249,6 +249,79 @@ input {
   color: rgba(238, 242, 247, 0.65);
 }
 
+.section-collapse {
+  padding: 0 !important;
+}
+
+.section-toggle {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.85rem 1rem;
+  cursor: pointer;
+  border-radius: 24px;
+  color: #eef2f7;
+  font: inherit;
+  transition: background 120ms ease;
+}
+
+.section-toggle:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.section-toggle h2 {
+  margin: 0;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(238, 242, 247, 0.72);
+  flex: 1;
+  text-align: left;
+}
+
+.chevron {
+  font-size: 0.6rem;
+  transition: transform 160ms ease;
+  color: rgba(238, 242, 247, 0.4);
+}
+
+.chevron-open {
+  transform: rotate(90deg);
+}
+
+.section-body {
+  padding: 0 1rem 0.85rem;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.diag-badge {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: rgba(238, 242, 247, 0.5);
+  background: rgba(255, 255, 255, 0.06);
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  color: rgba(238, 242, 247, 0.8);
+}
+
+.toggle-row input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: #8f7bff;
+}
+
 .preview-backdrop {
   position: fixed;
   inset: 0;

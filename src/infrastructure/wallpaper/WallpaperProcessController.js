@@ -34,7 +34,9 @@ const commandExists = async (command) => {
   async function killStaleLinuxWallpaperEngine() {
     await runIfAvailable('pkill', ['-x', 'linux-wallpaperengine']);
   }
-
+let pausedAsset = null;
+  let pausedSelectedWallpaper = null;
+  let pausedSettings = null;
 function normalizeAssetPath(asset) {
   return asset?.previewPath ?? asset?.thumbnailSourcePath ?? asset?.sourcePath ?? null;
 }
@@ -200,6 +202,8 @@ function buildWallpaperEngineArgs({ assetsDir, wallpaperPath, outputs, scaling, 
     args.push('--screen-root', visibleOutputs[0]);
   }
 
+  args.push('--fullscreen-pause-only-active');
+
   if (scaling && ['fill', 'fit', 'stretch'].includes(scaling)) {
     args.push('--scaling', scaling);
   }
@@ -243,6 +247,21 @@ export function createWallpaperProcessController() {
   }
 
   return {
+    async pause() {
+      if (!activeProcess) {
+        return { paused: false, reason: 'No active wallpaper to pause' };
+      }
+
+      await stopActiveProcess();
+      return { paused: true, stopped: true };
+    },
+    async resume() {
+      if (pausedAsset && pausedSelectedWallpaper) {
+        return this.apply(pausedSelectedWallpaper, pausedSettings ?? {}, pausedAsset);
+      }
+
+      return { resumed: false, reason: 'No wallpaper to resume' };
+    },
     async apply(selectedWallpaper, settings, asset) {
       await stopActiveProcess();
 
@@ -297,6 +316,9 @@ export function createWallpaperProcessController() {
           stdio: 'ignore'
         });
         activeProcess.unref();
+        pausedAsset = asset;
+        pausedSelectedWallpaper = selectedWallpaper;
+        pausedSettings = settings;
         const result = { started: true, backend: activeBackend };
           setTrace({ backend: activeBackend, assetsDir, args, selectedWallpaperId: selectedWallpaper.wallpaperId, assetPath: asset?.sourcePath ?? null, outputs, result });
         return result;
@@ -320,6 +342,9 @@ export function createWallpaperProcessController() {
           return result;
         }
 
+        pausedAsset = asset;
+        pausedSelectedWallpaper = selectedWallpaper;
+        pausedSettings = settings;
         activeBackend = 'swww';
         const args = ['img', target];
         activeProcess = spawn('swww', args, {

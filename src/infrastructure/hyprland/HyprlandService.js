@@ -70,10 +70,20 @@ export function createHyprlandService({ pollInterval = 2500 } = {}) {
       for (const line of lines) {
         try {
           const obj = JSON.parse(line);
-          // Emit on any relevant event types
           const t = obj?.type ?? obj?.event ?? null;
-          if (t && (String(t).toLowerCase().includes('monitor') || String(t).toLowerCase().includes('workspace') || String(t).toLowerCase().includes('display'))) {
-            void snapshotAndEmitIfChanged();
+          if (t) {
+            const lowerType = String(t).toLowerCase();
+            if (lowerType.includes('monitor') || lowerType.includes('workspace') || lowerType.includes('display')) {
+              void snapshotAndEmitIfChanged();
+            }
+
+            if (lowerType === 'fullscreen' || lowerType.includes('fullscreen')) {
+              void checkFullscreenAndEmit();
+            }
+
+            if (lowerType === 'activewindow' || lowerType.includes('openwindow') || lowerType.includes('closewindow')) {
+              void checkFullscreenAndEmit();
+            }
           }
         } catch {
           // ignore non-json lines
@@ -119,8 +129,24 @@ export function createHyprlandService({ pollInterval = 2500 } = {}) {
     }
   }
 
+  async function isFullscreenActive() {
+    try {
+      const { stdout } = await execFileAsync('hyprctl', ['activewindow', '-j']);
+      const parsed = JSON.parse(stdout);
+      return parsed?.fullscreen === true || parsed?.fullscreen === 1 || parsed?.fullscreen === 2;
+    } catch {
+      return false;
+    }
+  }
+
+  async function checkFullscreenAndEmit() {
+    const active = await isFullscreenActive();
+    events.emit('fullscreen', { active });
+  }
+
   return {
     listMonitors,
+    isFullscreen: isFullscreenActive,
     start,
     stop,
     on: (ev, h) => events.on(ev, h),
