@@ -4,17 +4,40 @@
   "private": true,
   "type": "module",
   "main": "electron/main.js",
+  "author": "Dylontech <dilangabrielm@gmail.com>",
+  "homepage": "https://github.com/Dylontech/wallpaper-center",
   "scripts": {
     "dev": "concurrently -k \"vite\" \"wait-on http://127.0.0.1:5173 && ELECTRON_START_URL=http://127.0.0.1:5173 electron .\"",
     "start": "electron .",
-    "build": "vite build",
+    "build": "vite build && electron-builder",
+    "build:linux": "vite build && electron-builder --linux",
     "lint": "node --check electron/main.js"
+  },
+  "build": {
+    "appId": "com.dylontech.wallpaper-center",
+    "productName": "Wallpaper Center",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "src/**/*",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Utility"
+    }
   },
   "dependencies": {},
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.3",
     "concurrently": "^9.1.0",
     "electron": "^37.2.1",
+    "electron-builder": "^25.1.8",
     "svelte": "^5.38.5",
     "vite": "^6.3.0",
     "wait-on": "^8.0.3"

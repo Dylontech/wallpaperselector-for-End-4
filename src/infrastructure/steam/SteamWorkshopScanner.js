@@ -243,7 +243,9 @@ async function discoverSteamRoots() {
 export function createSteamWorkshopScanner() {
   const LOCAL_WALLPAPER_PATHS = [
     path.join(os.homedir(), 'Pictures', 'Wallpapers'),
-    path.join(os.homedir(), '.local', 'share', 'wallpaper-center', 'wallpapers')
+    path.join(os.homedir(), '.local', 'share', 'wallpaper-center', 'wallpapers'),
+    path.join(os.homedir(), 'Imágenes', 'Wallpapers'),
+    path.join(os.homedir(), 'Imágenes', 'Personalizacion', 'Wallpaper')
   ];
 
   const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);

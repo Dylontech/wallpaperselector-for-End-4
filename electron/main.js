@@ -7,10 +7,19 @@ import { registerIpcHandlers } from './ipc.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-if (process.env.WC_DISABLE_GPU === '1') {
+// Disable GPU acceleration by default (prevents crash on systems without
+// a compatible GPU/GL stack). Set WC_ENABLE_GPU=1 to re-enable.
+if (process.env.WC_ENABLE_GPU !== '1') {
   app.disableHardwareAcceleration();
   app.commandLine.appendSwitch('disable-gpu');
+  app.commandLine.appendSwitch('disable-software-rasterizer');
+  app.commandLine.appendSwitch('in-process-gpu');
 }
+
+// Wayland compatibility
+app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
+app.commandLine.appendSwitch('enable-features', 'UseOzonePlatform');
+app.commandLine.appendSwitch('enable-wayland-ime');
 
 const gotTheLock = app.requestSingleInstanceLock();
 const container = createAppContainer();
@@ -26,7 +35,7 @@ function createMainWindow() {
     minHeight: 760,
     backgroundColor: '#0b0d10',
     title: 'Wallpaper Center',
-    show: false,
+    show: true,
     titleBarStyle: 'hiddenInset',
     vibrancy: 'fullscreen-ui',
     visualEffectState: 'active',
@@ -45,7 +54,6 @@ function createMainWindow() {
     window.loadFile(path.join(__dirname, '../dist/renderer/index.html'));
   }
 
-  window.once('ready-to-show', () => window.show());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
   return window;

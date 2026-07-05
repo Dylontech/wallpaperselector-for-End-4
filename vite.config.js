@@ -5,6 +5,7 @@ import path from 'node:path';
 
 export default defineConfig({
   plugins: [svelte()],
+  base: '',
   server: {
     host: '127.0.0.1',
     fs: {
