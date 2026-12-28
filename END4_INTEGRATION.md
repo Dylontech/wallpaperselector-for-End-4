@@ -122,9 +122,14 @@ property JsonObject utilButtons: JsonObject {
 
 ### Recargar Quickshell
 
+Quickshell detecta los cambios en sus archivos y se recarga solo. Si el botón no
+aparece, reiniciá la barra:
+
 ```bash
-killall -HUP qs
+qs kill -c ii; qs -c ii -d
 ```
+
+> No uses `killall -HUP qs`: Quickshell no captura esa señal y se cierra.
 
 El botón aparecerá al lado del botón del sidebar izquierdo.
 
@@ -161,6 +166,38 @@ Por defecto Wallpaper Center busca en:
 
 Si tenés wallpapers en otra ruta, agregala en:
 `src/infrastructure/steam/SteamWorkshopScanner.js` → `LOCAL_WALLPAPER_PATHS`
+
+Dentro de cada ruta se escanean también las subcarpetas (hasta 2 niveles), así
+que podés organizar tus fondos en subcarpetas como
+`~/Imágenes/Personalizacion/Wallpaper/Images/`. Las carpetas que contienen un
+`project.json` se tratan como proyectos de Wallpaper Engine en lugar de recorrerse.
+
+---
+
+## 🖼️ Cómo se aplican los wallpapers
+
+Wallpaper Center elige el backend según el tipo de wallpaper:
+
+| Tipo de wallpaper | Backend usado |
+|---|---|
+| Wallpaper Engine (Steam Workshop, o carpeta con `project.json`) | `linux-wallpaperengine` |
+| Imagen o video local (`png`, `jpg`, `webp`, `mp4`, `webm`, …) en un entorno end-4 | `switchwall.sh` de ii (los videos usan `mpvpaper`) |
+| Imagen local en Hyprland sin ii | `swww` |
+
+En end-4, Quickshell «ii» dibuja su propio fondo, así que un backend externo
+como `swww` quedaría oculto detrás del shell. Por eso los wallpapers locales se
+aplican con el mismo script que usa el selector de ii:
+
+```bash
+~/.config/quickshell/ii/scripts/colors/switchwall.sh --image /ruta/al/wallpaper.jpg
+```
+
+Esto además regenera los colores del tema, igual que si eligieras el wallpaper
+desde el selector de ii. Si tu script está en otra ruta, indicála con:
+
+```bash
+WC_END4_SWITCHWALL=/ruta/a/switchwall.sh wallpaper-center
+```
 
 ---
 
@@ -206,6 +243,54 @@ Comprobá que las rutas de `LOCAL_WALLPAPER_PATHS` en `SteamWorkshopScanner.js` 
 ```bash
 rm ~/.cache/wallpaper-center/workshop-index.json
 wallpaper-center
+```
+
+### No puedo aplicar wallpapers locales
+
+En end-4, las imágenes y videos locales se aplican con `switchwall.sh` de ii. Verificá que el script exista y sea ejecutable:
+
+```bash
+ls -l ~/.config/quickshell/ii/scripts/colors/switchwall.sh
+```
+
+Si está en otra ruta, indicala al abrir la app:
+
+```bash
+WC_END4_SWITCHWALL=/ruta/a/switchwall.sh wallpaper-center
+```
+
+Si el widget de diagnóstico de la app muestra
+`swww no está instalado`, significa que no encontró `switchwall.sh` y cayó al
+backend genérico `swww`. Instalá `swww` **o** corregí la ruta del script de ii.
+
+### Los wallpapers de Wallpaper Engine (Steam) no se aplican
+
+Si la app reporta algo como:
+
+```
+linux-wallpaperengine falló al iniciar: ./linux-wallpaperengine: error while
+loading shared libraries: libavcodec.so.62: cannot open shared object file
+```
+
+el binario quedó enlazado contra una versión de **ffmpeg** que ya no está
+instalada (por ejemplo, el paquete se compiló contra ffmpeg 8 y el sistema ya
+tiene ffmpeg 9, que provee `libavcodec.so.63`). Reconstruí el paquete:
+
+```bash
+yay -S --rebuild linux-wallpaperengine-git
+```
+
+> Hay que usar `--rebuild`: el `pkgver` (`r627.b016d7d1`) no cambia, así que un
+> `yay -S` normal puede considerar el paquete ya actualizado y **no recompilar**,
+> dejando el binario enlazado contra la ffmpeg vieja. Es un problema conocido y
+> recurrente en cada salto mayor de ffmpeg (issues upstream
+> [#368](https://github.com/Almamu/linux-wallpaperengine/issues/368),
+> [#648](https://github.com/Almamu/linux-wallpaperengine/issues/648)).
+
+y verificá que ya no falten librerías:
+
+```bash
+ldd /opt/linux-wallpaperengine/linux-wallpaperengine | grep "not found"
 ```
 
 ### El botón no abre la app

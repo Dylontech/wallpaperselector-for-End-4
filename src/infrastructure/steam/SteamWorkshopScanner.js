@@ -8,7 +8,7 @@ const CACHE_DIR = path.join(os.homedir(), '.cache', 'wallpaper-center');
 const CACHE_FILE = path.join(CACHE_DIR, 'workshop-index.json');
 const THUMBNAIL_DIR = path.join(CACHE_DIR, 'thumbnails');
 const CACHE_TTL = 1000 * 60 * 60 * 24; // 24 hours
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 
 const WORKSHOP_APP_ID = '431960';
 const DEFAULT_STEAM_ROOT = path.join(os.homedir(), '.local/share/Steam');
@@ -250,51 +250,66 @@ export function createSteamWorkshopScanner() {
 
   const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
   const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.ogv']);
+  const LOCAL_SCAN_MAX_DEPTH = 2;
+
+  async function buildLocalFileAsset(fullPath, fileName, ext) {
+    const isHtml = ext === '.html';
+    const thumbnailCacheKey = sha1(`${fullPath}|thumbnail`);
+    const thumbnailPath = await copyOrCreateThumbnail(fullPath, path.join(THUMBNAIL_DIR, thumbnailCacheKey), {
+      title: path.basename(fileName, ext),
+      subtitle: isHtml ? 'HTML preview' : VIDEO_EXTENSIONS.has(ext) ? 'Video wallpaper' : 'Image wallpaper',
+      accent: isHtml ? '#8f7bff' : '#7bdcff',
+      label: isHtml ? 'HTML' : 'Local wallpaper'
+    });
+    const asset = createWallpaperAsset({
+      id: sha1(fullPath),
+      name: path.basename(fileName, ext),
+      author: 'Local',
+      tags: [],
+      resolution: 'Unknown',
+      type: isHtml ? 'html' : IMAGE_EXTENSIONS.has(ext) ? 'image' : 'video',
+      thumbnailPath,
+      thumbnailSourcePath: fullPath,
+      previewPath: fullPath,
+      previewKind: isHtml ? 'html' : 'file',
+      sourcePath: fullPath,
+      sourceType: 'local-file',
+      metadata: { ext }
+    });
+    asset._fingerprint = sha1(fullPath);
+    return asset;
+  }
+
+  async function scanLocalDirectory(directory, depth, found) {
+    const entries = await readDirectoryEntries(directory);
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) {
+        continue;
+      }
+
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        const item = await scanWorkshopFolder(full); // treat folder with project.json similarly
+        if (item) {
+          item.sourceType = 'local-folder';
+          item._fingerprint = sha1(JSON.stringify(item.metadata || {}) + '|' + item.sourcePath);
+          found.push(item);
+        } else if (depth < LOCAL_SCAN_MAX_DEPTH) {
+          await scanLocalDirectory(full, depth + 1, found);
+        }
+      } else if (entry.isFile()) {
+        const ext = path.extname(entry.name).toLowerCase();
+        if (IMAGE_EXTENSIONS.has(ext) || VIDEO_EXTENSIONS.has(ext) || ext === '.html') {
+          found.push(await buildLocalFileAsset(full, entry.name, ext));
+        }
+      }
+    }
+  }
 
   async function scanLocalPaths() {
     const found = [];
     for (const p of LOCAL_WALLPAPER_PATHS) {
-      const entries = await readDirectoryEntries(p);
-      for (const entry of entries) {
-        const full = path.join(p, entry.name);
-        if (entry.isDirectory()) {
-          const item = await scanWorkshopFolder(full); // treat folder with project.json similarly
-          if (item) {
-            item.sourceType = 'local-folder';
-            item._fingerprint = sha1(JSON.stringify(item.metadata || {}) + '|' + item.sourcePath);
-            found.push(item);
-          }
-        } else if (entry.isFile()) {
-          const ext = path.extname(entry.name).toLowerCase();
-          if (IMAGE_EXTENSIONS.has(ext) || VIDEO_EXTENSIONS.has(ext) || ext === '.html') {
-            const isHtml = ext === '.html';
-            const thumbnailCacheKey = sha1(`${full}|thumbnail`);
-            const thumbnailPath = await copyOrCreateThumbnail(full, path.join(THUMBNAIL_DIR, thumbnailCacheKey), {
-              title: path.basename(entry.name, ext),
-              subtitle: isHtml ? 'HTML preview' : VIDEO_EXTENSIONS.has(ext) ? 'Video wallpaper' : 'Image wallpaper',
-              accent: isHtml ? '#8f7bff' : '#7bdcff',
-              label: isHtml ? 'HTML' : 'Local wallpaper'
-            });
-            const asset = createWallpaperAsset({
-              id: sha1(full),
-              name: path.basename(entry.name, ext),
-              author: 'Local',
-              tags: [],
-              resolution: 'Unknown',
-              type: isHtml ? 'html' : IMAGE_EXTENSIONS.has(ext) ? 'image' : 'video',
-              thumbnailPath,
-              thumbnailSourcePath: full,
-              previewPath: full,
-              previewKind: isHtml ? 'html' : 'file',
-              sourcePath: full,
-              sourceType: 'local-file',
-              metadata: { ext }
-            });
-            asset._fingerprint = sha1(full);
-            found.push(asset);
-          }
-        }
-      }
+      await scanLocalDirectory(p, 0, found);
     }
     return found;
   }
@@ -306,7 +321,7 @@ export function createSteamWorkshopScanner() {
       try {
         const cache = await readCache();
         const now = Date.now();
-        if (!force && cache && (now - (cache.ts || 0) < CACHE_TTL) && Array.isArray(cache.items) && cache.items.length > 0) {
+        if (!force && cache && (now - (cache.ts || 0) < CACHE_TTL) && Array.isArray(cache.items)) {
           return cache.items;
         }
       } catch {

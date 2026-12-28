@@ -13,7 +13,7 @@ export function createDefaultSettings() {
     speed: 1,
     renderMode: 'auto',
     pauseOnFullscreen: true,
-    wallpaperProperties: {}
+    wallpaperProperties: {} // { [wallpaperId]: { [property]: value } }
   };
 }
 

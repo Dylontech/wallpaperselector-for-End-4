@@ -16,7 +16,7 @@
 # Advertencias:
 #   ⚠️  Modifica archivos de configuración de Quickshell (ii)
 #   ⚠️  Hace backup automático de los archivos antes de modificarlos
-#   ⚠️  Requiere recargar Quickshell después de la instalación
+#   ⚠️  Quickshell se recarga solo al cambiar sus archivos
 #   ⚠️  El AppImage requiere ~1.5 GB libres en /tmp para extraerse
 
 set -euo pipefail
@@ -49,6 +49,7 @@ check()   { echo -e "${GREEN}✓${NC} $*"; }
 cross()   { echo -e "${RED}✗${NC} $*"; }
 
 usage() {
+    local exit_code="${1:-0}"
     cat <<EOF
 ${BOLD}USO:${NC}
     $(basename "$0") [OPCIONES]
@@ -67,15 +68,15 @@ ${BOLD}REQUISITOS:${NC}
     - ~/.local/bin/ debe estar en tu PATH
     - El AppImage compilado en: release/Wallpaper Center-0.1.0.AppImage
 EOF
-    exit 0
+    exit "$exit_code"
 }
 
 # Parsear argumentos
 for arg in "$@"; do
     case "$arg" in
-        --help) usage ;;
+        --help) usage 0 ;;
         --no-prompt) INTERACTIVE=false ;;
-        *) error "Argumento desconocido: $arg"; usage ;;
+        *) error "Argumento desconocido: $arg"; usage 2 ;;
     esac
 done
 
@@ -101,13 +102,12 @@ check_command() {
     else
         cross "$name NO encontrado"
         REQUIREMENTS_OK=false
-        return 1
+        return 0
     fi
 }
 
 check_command "qs" "Quickshell (qs)"
 check_command "hyprctl" "Hyprland (hyprctl)"
-check_command "killall" "killall (psmisc)"
 check_command "bash" "bash"
 
 # Verificar FUSE (necesario para AppImage)
@@ -129,10 +129,10 @@ else
 fi
 
 # Verificar que el AppImage existe
-if [ -f "$APPIMAGE_SRC" ]; then
+if [ -s "$APPIMAGE_SRC" ]; then
     check "AppImage encontrado: $APPIMAGE_SRC"
 else
-    cross "No se encontró el AppImage en: $APPIMAGE_SRC"
+    cross "No se encontró un AppImage válido en: $APPIMAGE_SRC"
     warn "Ejecutá primero: npm run build:linux"
     warn "O especificá la ruta correcta."
     REQUIREMENTS_OK=false
@@ -150,6 +150,21 @@ fi
 echo ""
 if [ "$REQUIREMENTS_OK" = false ]; then
     error "Requisitos insuficientes. Corregí los errores e intentá de nuevo."
+    exit 1
+fi
+
+CONFIG_QML="$CONFIG_DIR/modules/common/Config.qml"
+BAR_QML="$CONFIG_DIR/modules/ii/bar/BarContent.qml"
+
+for required_file in "$CONFIG_QML" "$BAR_QML"; do
+    if [ ! -f "$required_file" ]; then
+        cross "No se encontró el archivo requerido: $required_file"
+        REQUIREMENTS_OK=false
+    fi
+done
+
+if [ "$REQUIREMENTS_OK" = false ]; then
+    error "No se puede continuar: faltan archivos de configuración de end-4."
     exit 1
 fi
 
@@ -179,14 +194,13 @@ cp "$APPIMAGE_SRC" "$APPIMAGE_DST"
 chmod +x "$APPIMAGE_DST"
 ok "AppImage instalado en: $APPIMAGE_DST"
 
-# Verificar que funciona
-info "Verificando el AppImage..."
-if "$APPIMAGE_DST" --help &>/dev/null || timeout 5 "$APPIMAGE_DST" 2>/dev/null &; then
-    sleep 2
-    pkill -f "wallpaper-center" 2>/dev/null || true
-    ok "AppImage funciona correctamente"
+# No iniciar Electron durante la instalación: la aplicación no garantiza que
+# --help termine y podría abrir una ventana o bloquear el instalador.
+if [ -x "$APPIMAGE_DST" ]; then
+    ok "AppImage instalado y ejecutable"
 else
-    warn "El AppImage podría tener problemas. Continuamos de todas formas."
+    error "No se pudo marcar el AppImage como ejecutable: $APPIMAGE_DST"
+    exit 1
 fi
 
 # ─── 2. Backup de archivos existentes ─────────────────────────────────────────
@@ -194,30 +208,30 @@ header "Respaldando configuración actual"
 
 mkdir -p "$BACKUP_DIR"
 
-if [ -f "$CONFIG_DIR/modules/ii/bar/BarContent.qml" ]; then
-    cp "$CONFIG_DIR/modules/ii/bar/BarContent.qml" "$BACKUP_DIR/"
-    ok "Backup de BarContent.qml"
-fi
-if [ -f "$CONFIG_DIR/modules/common/Config.qml" ]; then
-    cp "$CONFIG_DIR/modules/common/Config.qml" "$BACKUP_DIR/"
-    ok "Backup de Config.qml"
-fi
-if [ -f "$HOME/.config/hypr/hyprland/keybinds.lua" ]; then
-    cp "$HOME/.config/hypr/hyprland/keybinds.lua" "$BACKUP_DIR/"
-    ok "Backup de keybinds.lua"
-fi
+backup_file() {
+    local source="$1"
+    if [ -f "$source" ]; then
+        cp -p "$source" "$BACKUP_DIR/"
+        ok "Backup de $(basename "$source")"
+    fi
+}
+
+backup_file "$BAR_QML"
+backup_file "$CONFIG_QML"
+backup_file "$HOME/.config/hypr/hyprland/keybinds.lua"
 
 # ─── 3. Modificar Config.qml ─────────────────────────────────────────────────
 header "Agregando opción showWallpaperCenter a Config.qml"
 
-CONFIG_QML="$CONFIG_DIR/modules/common/Config.qml"
-
-if grep -q "showWallpaperCenter" "$CONFIG_QML" 2>/dev/null; then
+if grep -Fq "showWallpaperCenter" "$CONFIG_QML" 2>/dev/null; then
     ok "showWallpaperCenter ya existe en Config.qml"
 else
     # Buscar la línea donde termina utilButtons y agregar la nueva opción
     if grep -q "showScreenRecord" "$CONFIG_QML" 2>/dev/null; then
-        sed -i "s/property bool showScreenRecord: false/property bool showScreenRecord: false\n                    property bool showWallpaperCenter: true/" "$CONFIG_QML"
+        CONFIG_TMP="$(mktemp "${CONFIG_QML}.tmp.XXXXXX")"
+        sed "s/property bool showScreenRecord: false/property bool showScreenRecord: false\n                    property bool showWallpaperCenter: true/" "$CONFIG_QML" > "$CONFIG_TMP"
+        chmod --reference="$CONFIG_QML" "$CONFIG_TMP"
+        mv "$CONFIG_TMP" "$CONFIG_QML"
         ok "Opción showWallpaperCenter agregada a Config.qml"
     else
         warn "No se pudo encontrar el lugar para insertar showWallpaperCenter"
@@ -227,8 +241,6 @@ fi
 
 # ─── 4. Modificar BarContent.qml ─────────────────────────────────────────────
 header "Agregando botón a la barra (BarContent.qml)"
-
-BAR_QML="$CONFIG_DIR/modules/ii/bar/BarContent.qml"
 
 BUTTON_CODE=$(cat <<'QML'
 
@@ -262,17 +274,40 @@ QML
 # Reemplazar el placeholder con la ruta real
 BUTTON_CODE="${BUTTON_CODE//__WALLPAPER_CENTER_PATH__/$APPIMAGE_DST}"
 
-if grep -q "wallpaperCenterButton" "$BAR_QML" 2>/dev/null; then
+if grep -Fq "wallpaperCenterButton" "$BAR_QML" 2>/dev/null; then
     ok "El botón de Wallpaper Center ya existe en BarContent.qml"
 else
     # Insertar después de LeftSidebarButton
-    if grep -q "LeftSidebarButton" "$BAR_QML" 2>/dev/null; then
-        # Buscar la línea con LeftSidebarButton y su cierre, insertar después
-        awk '
-        /LeftSidebarButton.*\{/ { found=1; print; next }
-        found && /^\s*\}/ { print; print "'"$BUTTON_CODE"'"; found=0; next }
+    if grep -Fq "LeftSidebarButton" "$BAR_QML" 2>/dev/null; then
+        # Buscar el cierre real del componente, teniendo en cuenta bloques anidados.
+        BUTTON_TMP="$(mktemp "${BAR_QML}.button.XXXXXX")"
+        BAR_TMP="$(mktemp "${BAR_QML}.tmp.XXXXXX")"
+        printf '%s\n' "$BUTTON_CODE" > "$BUTTON_TMP"
+        awk -v button_file="$BUTTON_TMP" '
+        function brace_count(line,    opens, closes) {
+            opens = line
+            closes = line
+            return gsub(/\{/, "", opens) - gsub(/\}/, "", closes)
+        }
+        /LeftSidebarButton.*\{/ {
+            found = 1
+            depth = brace_count($0)
+            print
+            next
+        }
+        found {
+            print
+            depth += brace_count($0)
+            if (depth <= 0) {
+                while ((getline line < button_file) > 0) print line
+                close(button_file)
+                found = 0
+            }
+            next
+        }
         { print }
-        ' "$BAR_QML" > "${BAR_QML}.tmp" && mv "${BAR_QML}.tmp" "$BAR_QML"
+        ' "$BAR_QML" > "$BAR_TMP" && chmod --reference="$BAR_QML" "$BAR_TMP" && mv "$BAR_TMP" "$BAR_QML"
+        rm -f "$BUTTON_TMP"
         ok "Botón agregado a BarContent.qml"
     else
         warn "No se encontró LeftSidebarButton en BarContent.qml"
@@ -286,22 +321,25 @@ header "Keybinding en Hyprland"
 KEYBINDS_FILE="$HOME/.config/hypr/hyprland/keybinds.lua"
 
 if [ -f "$KEYBINDS_FILE" ]; then
-    if grep -q "wallpaper-center" "$KEYBINDS_FILE" 2>/dev/null; then
+    if grep -Fq "wallpaper-center" "$KEYBINDS_FILE" 2>/dev/null; then
         ok "Keybinding de wallpaper-center ya existe"
     else
         if [ "$INTERACTIVE" = true ]; then
             read -r -p "${BOLD}¿Agregar keybinding SUPER+CTRL+W para abrir Wallpaper Center? [s/N]${NC} " REPLY
             if [[ "$REPLY" =~ ^[sSyY]$ ]]; then
-                # Insertar antes del último bind o al final
-                echo "" >> "$KEYBINDS_FILE"
-                echo "-- Wallpaper Center (añadido por install-end4.sh)" >> "$KEYBINDS_FILE"
-                echo "hl.bind(\"SUPER + CTRL + W\", hl.dsp.exec_cmd(\"$APPIMAGE_DST\")," >> "$KEYBINDS_FILE"
+                KEYBINDS_TMP="$(mktemp "${KEYBINDS_FILE}.tmp.XXXXXX")"
+                cp -p "$KEYBINDS_FILE" "$KEYBINDS_TMP"
+                printf '\n%s\nhl.bind("SUPER + CTRL + W", hl.dsp.exec_cmd("%s"))\n' \
+                    '-- Wallpaper Center (añadido por install-end4.sh)' "$APPIMAGE_DST" >> "$KEYBINDS_TMP"
+                mv "$KEYBINDS_TMP" "$KEYBINDS_FILE"
                 ok "Keybinding agregado: SUPER + CTRL + W"
             fi
         else
-            echo "" >> "$KEYBINDS_FILE"
-            echo "-- Wallpaper Center (añadido por install-end4.sh)" >> "$KEYBINDS_FILE"
-            echo "hl.bind(\"SUPER + CTRL + W\", hl.dsp.exec_cmd(\"$APPIMAGE_DST\")," >> "$KEYBINDS_FILE"
+            KEYBINDS_TMP="$(mktemp "${KEYBINDS_FILE}.tmp.XXXXXX")"
+            cp -p "$KEYBINDS_FILE" "$KEYBINDS_TMP"
+            printf '\n%s\nhl.bind("SUPER + CTRL + W", hl.dsp.exec_cmd("%s"))\n' \
+                '-- Wallpaper Center (añadido por install-end4.sh)' "$APPIMAGE_DST" >> "$KEYBINDS_TMP"
+            mv "$KEYBINDS_TMP" "$KEYBINDS_FILE"
             ok "Keybinding agregado: SUPER + CTRL + W (modo automático)"
         fi
     fi
@@ -322,23 +360,10 @@ echo -e "  ${CYAN}Config opción:${NC}  showWallpaperCenter en Config.qml"
 echo -e "  ${CYAN}Backups en:${NC}     $BACKUP_DIR"
 echo ""
 
-if [ "$INTERACTIVE" = true ]; then
-    read -r -p "${BOLD}¿Recargar Quickshell ahora para que el botón aparezca? [s/N]${NC} " REPLY
-    if [[ "$REPLY" =~ ^[sSyY]$ ]]; then
-        info "Recargando Quickshell..."
-        if killall -HUP qs 2>/dev/null; then
-            ok "Quickshell recargado. El botón debería aparecer en la barra."
-        else
-            warn "No se pudo recargar Quickshell. Recargalo manualmente:"
-            warn "  killall -HUP qs"
-        fi
-    else
-        info "Recordá recargar Quickshell después: killall -HUP qs"
-    fi
-else
-    info "Recargando Quickshell..."
-    killall -HUP qs 2>/dev/null || warn "No se pudo recargar Quickshell. Hacelo manualmente."
-fi
+# Quickshell vigila sus archivos y se recarga solo. No enviar SIGHUP: qs no lo
+# captura y la señal cierra la barra (y cualquier otra instancia de qs).
+info "Quickshell detecta los cambios y se recarga solo."
+info "Si el botón no aparece, reiniciá la barra: qs kill -c ii; qs -c ii -d"
 
 echo ""
 echo -e "${GREEN}¡Disfrutá Wallpaper Center! 🖼️${NC}"

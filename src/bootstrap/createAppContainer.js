@@ -42,30 +42,6 @@ export function createAppContainer() {
       monitorProvider.on('changed', () => {
         void refreshMonitors();
       });
-
-      monitorProvider.on('fullscreen', async ({ active }) => {
-        const settings = await settingsRepository.load();
-        if (!settings?.pauseOnFullscreen) {
-          return;
-        }
-
-        if (active) {
-          await wallpaperController.pause();
-        } else {
-          const dashboard = await dashboardRepository.load();
-          const sel = dashboard.selectedWallpaper;
-
-          if (sel?.wallpaperId && Array.isArray(dashboard.library)) {
-            const asset = dashboard.library.find((a) => a.id === sel.wallpaperId || a.sourcePath === sel.wallpaperId);
-            if (asset) {
-              await applyWallpaper({ wallpaperId: sel.wallpaperId, mode: sel.mode ?? 'single', asset });
-              return;
-            }
-          }
-
-          await wallpaperController.resume();
-        }
-      });
     }
   }
 
@@ -75,11 +51,21 @@ export function createAppContainer() {
     events
   });
 
-  const updateSettings = createUpdateSettings({
+  const saveSettings = createUpdateSettings({
     settingsRepository,
     dashboardRepository,
     events
   });
+
+  async function updateSettings(partialSettings) {
+    const previous = await settingsRepository.load();
+    const next = await saveSettings(partialSettings);
+    if (previous.pauseOnFullscreen !== next.pauseOnFullscreen) {
+      // Fullscreen pausing is an engine startup flag.
+      await wallpaperController.reapply(next);
+    }
+    return next;
+  }
 
   async function refreshDashboardState() {
     await Promise.all([refreshMonitors(), scanLibrary()]);

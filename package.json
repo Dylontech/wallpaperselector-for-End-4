@@ -11,7 +11,8 @@
     "start": "electron .",
     "build": "vite build && electron-builder",
     "build:linux": "vite build && electron-builder --linux",
-    "lint": "node --check electron/main.js"
+    "lint": "node --check electron/main.js",
+    "test": "node --test test/*.test.js"
   },
   "build": {
     "appId": "com.dylontech.wallpaper-center",

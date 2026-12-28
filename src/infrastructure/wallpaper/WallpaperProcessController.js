@@ -32,29 +32,37 @@ const commandExists = async (command) => {
   }
 
   async function killStaleLinuxWallpaperEngine() {
-    await runIfAvailable('pkill', ['-x', 'linux-wallpaperengine']);
+    await runIfAvailable('pkill', ['-f', 'linux-wallpaperengine']);
   }
-let pausedAsset = null;
-  let pausedSelectedWallpaper = null;
-  let pausedSettings = null;
+
 function normalizeAssetPath(asset) {
   return asset?.previewPath ?? asset?.thumbnailSourcePath ?? asset?.sourcePath ?? null;
 }
 
-function parseWallpaperProperties(lines) {
+function cleanPropertyText(text) {
+  return text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// Parses the output of `linux-wallpaperengine --list-properties`:
+//
+//   name - slider
+//   	Text: Label
+//   	Min: 0
+//   	Max: 100
+//   	Step: 0
+//   	Value: 49.000000
+//
+// Combos list their choices after a "Values:" line as "<value> = <label>".
+export function parseWallpaperProperties(lines) {
   const props = [];
   let current = null;
 
   for (const line of lines) {
-    const nameMatch = line.match(/^([a-z0-9_]+)\s*-\s*(\w+)/i);
+    const nameMatch = line.match(/^(\S.*?) - (\w+)\s*$/);
     if (nameMatch) {
-      if (current) {
-        props.push(current);
-      }
-
       current = {
-        name: nameMatch[1].trim(),
-        type: nameMatch[2].trim(),
+        name: nameMatch[1],
+        type: nameMatch[2],
         description: '',
         value: null,
         min: null,
@@ -62,6 +70,7 @@ function parseWallpaperProperties(lines) {
         step: null,
         options: []
       };
+      props.push(current);
       continue;
     }
 
@@ -69,47 +78,28 @@ function parseWallpaperProperties(lines) {
       continue;
     }
 
-    const descMatch = line.match(/^\s*Description:\s*(.+)/i);
-    if (descMatch) {
-      current.description = descMatch[1].trim();
+    const fieldMatch = line.match(/^\s*(Text|Value|Min|Max|Step):\s*(.*)$/);
+    if (fieldMatch) {
+      const [, field, raw] = fieldMatch;
+      if (field === 'Text') {
+        current.description = cleanPropertyText(raw);
+      } else if (field === 'Value') {
+        current.value = raw.trim();
+      } else {
+        const number = parseFloat(raw);
+        current[field.toLowerCase()] = Number.isFinite(number) ? number : null;
+      }
       continue;
     }
 
-    const valueMatch = line.match(/^\s*Value:\s*(.+)/i);
-    if (valueMatch) {
-      current.value = valueMatch[1].trim();
-      continue;
-    }
-
-    const minMatch = line.match(/^\s*Minimum value:\s*(.+)/i);
-    if (minMatch) {
-      current.min = parseFloat(minMatch[1]);
-      continue;
-    }
-
-    const maxMatch = line.match(/^\s*Maximum value:\s*(.+)/i);
-    if (maxMatch) {
-      current.max = parseFloat(maxMatch[1]);
-      continue;
-    }
-
-    const stepMatch = line.match(/^\s*Step:\s*(.+)/i);
-    if (stepMatch) {
-      current.step = parseFloat(stepMatch[1]);
-      continue;
-    }
-
-    const optionMatch = line.match(/^\s*(\d+)\s*->\s*(.+)/i);
-    if (optionMatch && current.type === 'combolist') {
-      current.options.push({ value: parseInt(optionMatch[1]), label: optionMatch[2].trim() });
+    const optionMatch = line.match(/^\s+(.*?) = (.*)$/);
+    if (optionMatch && current.type === 'combo') {
+      current.options.push({ value: optionMatch[1], label: cleanPropertyText(optionMatch[2]) });
     }
   }
 
-  if (current) {
-    props.push(current);
-  }
-
-  return props;
+  // "text" entries are static labels, not editable properties.
+  return props.filter((prop) => prop.type !== 'text');
 }
 
 async function pathExists(targetPath) {
@@ -174,6 +164,28 @@ async function discoverWallpaperEngineAssetsDir() {
   return null;
 }
 
+async function discoverEnd4SwitchScript() {
+  const envScript = process.env.WC_END4_SWITCHWALL;
+  if (envScript && await pathExists(envScript)) {
+    return envScript;
+  }
+
+  const xdgConfigHome = process.env.XDG_CONFIG_HOME
+    || path.join(os.homedir(), '.config');
+  const candidates = [
+    path.join(os.homedir(), '.config', 'quickshell', 'ii', 'scripts', 'colors', 'switchwall.sh'),
+    path.join(xdgConfigHome, 'quickshell', 'ii', 'scripts', 'colors', 'switchwall.sh')
+  ];
+
+  for (const candidate of candidates) {
+    if (await pathExists(candidate)) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
 async function discoverHyprlandOutputs() {
   try {
     const { execFile } = await import('node:child_process');
@@ -192,7 +204,7 @@ async function discoverHyprlandOutputs() {
   }
 }
 
-function buildWallpaperEngineArgs({ assetsDir, wallpaperPath, outputs, scaling, properties }) {
+export function buildWallpaperEngineArgs({ assetsDir, wallpaperPath, outputs, scaling, properties, pauseOnFullscreen = true }) {
   const args = ['--silent', '--assets-dir', assetsDir];
   const visibleOutputs = Array.isArray(outputs) ? outputs.filter(Boolean) : [];
 
@@ -202,7 +214,7 @@ function buildWallpaperEngineArgs({ assetsDir, wallpaperPath, outputs, scaling, 
     args.push('--screen-root', visibleOutputs[0]);
   }
 
-  args.push('--fullscreen-pause-only-active');
+  args.push(pauseOnFullscreen ? '--fullscreen-pause-only-active' : '--no-fullscreen-pause');
 
   if (scaling && ['fill', 'fit', 'stretch'].includes(scaling)) {
     args.push('--scaling', scaling);
@@ -220,10 +232,85 @@ function buildWallpaperEngineArgs({ assetsDir, wallpaperPath, outputs, scaling, 
   return args;
 }
 
+const STARTUP_GRACE_MS = 1500;
+const LOG_DIR = path.join(os.homedir(), '.cache', 'wallpaper-center', 'logs');
+
+function describeStartupFailure({ stderr, code, signal, error }) {
+  const lastStderrLine = (stderr ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .pop();
+
+  if (lastStderrLine) {
+    return lastStderrLine;
+  }
+  if (error?.message) {
+    return error.message;
+  }
+  if (signal) {
+    return `terminado por la señal ${signal}`;
+  }
+  return `código de salida ${code}`;
+}
+
+async function openBackendLog(command) {
+  const logPath = path.join(LOG_DIR, `${path.basename(command)}.log`);
+  try {
+    await fs.mkdir(LOG_DIR, { recursive: true });
+    await fs.writeFile(logPath, '');
+    return { logPath, handle: await fs.open(logPath, 'a') };
+  } catch {
+    return { logPath: null, handle: null };
+  }
+}
+
+// Waits a short grace period after spawning so backends that die at startup
+// (missing shared library, no running daemon, wrong arguments, …) are reported
+// as failures instead of silent successes.
+//
+// Backends must outlive this app: they run in their own session and write
+// stderr to a file, because a pipe would kill them with SIGPIPE once we exit.
+export async function spawnBackend(command, args) {
+  const { logPath, handle } = await openBackendLog(command);
+  const child = spawn(command, args, {
+    detached: true,
+    stdio: ['ignore', 'ignore', handle ? handle.fd : 'ignore']
+  });
+
+  const settled = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({ state: 'running' }), STARTUP_GRACE_MS);
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      resolve({ state: 'failed', error });
+    });
+    child.once('exit', (code, signal) => {
+      clearTimeout(timer);
+      resolve({ state: code === 0 ? 'completed' : 'failed', code, signal });
+    });
+  });
+
+  await handle?.close();
+
+  const stderr = settled.state === 'failed' && logPath
+    ? await fs.readFile(logPath, 'utf8').catch(() => '')
+    : '';
+
+  return {
+    child,
+    state: settled.state,
+    started: settled.state !== 'failed',
+    failureDetail: settled.state === 'failed'
+      ? describeStartupFailure({ stderr, code: settled.code, signal: settled.signal, error: settled.error })
+      : null
+  };
+}
+
 export function createWallpaperProcessController() {
   let activeProcess = null;
   let activeBackend = null;
   let lastApplyTrace = null;
+  let engineRequest = null;
 
   async function stopActiveProcess() {
     if (!activeProcess) {
@@ -246,21 +333,31 @@ export function createWallpaperProcessController() {
     };
   }
 
+  function adoptProcess(attempt, backend) {
+    activeBackend = backend;
+    activeProcess = attempt.state === 'running' ? attempt.child : null;
+    if (!activeProcess) {
+      // The backend already finished (e.g. `swww img`): nothing left to track.
+      return;
+    }
+
+    activeProcess.unref();
+    activeProcess.once('exit', () => {
+      if (activeProcess === attempt.child) {
+        activeProcess = null;
+        activeBackend = null;
+      }
+    });
+  }
+
   return {
-    async pause() {
-      if (!activeProcess) {
-        return { paused: false, reason: 'No active wallpaper to pause' };
+    // Restarts the running engine so changed settings take effect.
+    async reapply(settings) {
+      if (activeBackend !== 'linux-wallpaperengine' || !activeProcess || !engineRequest) {
+        return null;
       }
 
-      await stopActiveProcess();
-      return { paused: true, stopped: true };
-    },
-    async resume() {
-      if (pausedAsset && pausedSelectedWallpaper) {
-        return this.apply(pausedSelectedWallpaper, pausedSettings ?? {}, pausedAsset);
-      }
-
-      return { resumed: false, reason: 'No wallpaper to resume' };
+      return this.apply(engineRequest.selectedWallpaper, settings, engineRequest.asset);
     },
     async apply(selectedWallpaper, settings, asset) {
       await stopActiveProcess();
@@ -276,6 +373,7 @@ export function createWallpaperProcessController() {
       const previewKind = asset?.previewKind ?? 'file';
       const isWorkshopWallpaper = sourceType === 'steam-workshop' || sourceType === 'local-folder';
       const isImage = ['image', 'local-file'].includes(asset?.type) || /\.(png|jpe?g|webp)$/i.test(sourcePath ?? '');
+      const isVideo = asset?.type === 'video' || /\.(mp4|webm|mkv|mov|avi|ogv)$/i.test(sourcePath ?? '');
 
       if (isWorkshopWallpaper) {
         const hasLinuxWallpaperEngine = await commandExists('linux-wallpaperengine');
@@ -300,28 +398,64 @@ export function createWallpaperProcessController() {
 
         const outputs = await discoverHyprlandOutputs();
         const scaling = settings?.scaling;
-        const properties = settings?.wallpaperProperties;
+        const properties = settings?.wallpaperProperties?.[selectedWallpaper.wallpaperId];
         const args = buildWallpaperEngineArgs({
           assetsDir,
           wallpaperPath: asset.sourcePath,
           outputs,
           scaling,
-          properties
+          properties,
+          pauseOnFullscreen: settings?.pauseOnFullscreen !== false
         });
 
         await killStaleLinuxWallpaperEngine();
-        activeBackend = 'linux-wallpaperengine';
-        activeProcess = spawn('linux-wallpaperengine', args, {
-          detached: false,
-          stdio: 'ignore'
-        });
-        activeProcess.unref();
-        pausedAsset = asset;
-        pausedSelectedWallpaper = selectedWallpaper;
-        pausedSettings = settings;
+        const attempt = await spawnBackend('linux-wallpaperengine', args);
+        if (!attempt.started) {
+          const result = {
+            started: false,
+            reason: `linux-wallpaperengine falló al iniciar: ${attempt.failureDetail}`
+          };
+          setTrace({ backend: 'linux-wallpaperengine', assetsDir, args, selectedWallpaperId: selectedWallpaper.wallpaperId, assetPath: asset?.sourcePath ?? null, outputs, result });
+          return result;
+        }
+
+        adoptProcess(attempt, 'linux-wallpaperengine');
+        engineRequest = { selectedWallpaper, asset };
         const result = { started: true, backend: activeBackend };
           setTrace({ backend: activeBackend, assetsDir, args, selectedWallpaperId: selectedWallpaper.wallpaperId, assetPath: asset?.sourcePath ?? null, outputs, result });
         return result;
+      }
+
+      // end-4 (Quickshell «ii») paints its own background and switches wallpapers
+      // through switchwall.sh, which also handles video wallpapers via mpvpaper.
+      // A bare swww/hyprpaper backend would be hidden behind the shell background.
+      if (isImage || isVideo) {
+        const end4Script = await discoverEnd4SwitchScript();
+        if (end4Script) {
+          const target = sourcePath ?? asset?.sourcePath;
+          if (!target) {
+            const result = { started: false, reason: 'No se encontró una ruta válida para el wallpaper.' };
+            setTrace({ backend: 'end4-switchwall', args: [], selectedWallpaperId: selectedWallpaper.wallpaperId, assetPath: null, outputs: [], result });
+            return result;
+          }
+
+          const args = [end4Script, '--image', target];
+          const attempt = await spawnBackend('bash', args);
+          if (!attempt.started) {
+            const result = {
+              started: false,
+              reason: `switchwall.sh de end-4 falló: ${attempt.failureDetail}`
+            };
+            setTrace({ backend: 'end4-switchwall', args, selectedWallpaperId: selectedWallpaper.wallpaperId, assetPath: target, outputs: [], result });
+            return result;
+          }
+
+          await killStaleLinuxWallpaperEngine();
+          adoptProcess(attempt, 'end4-switchwall');
+          const result = { started: true, backend: activeBackend };
+          setTrace({ backend: activeBackend, args, selectedWallpaperId: selectedWallpaper.wallpaperId, assetPath: target, outputs: [], result });
+          return result;
+        }
       }
 
       if (isImage) {
@@ -342,19 +476,19 @@ export function createWallpaperProcessController() {
           return result;
         }
 
-        pausedAsset = asset;
-        pausedSelectedWallpaper = selectedWallpaper;
-        pausedSettings = settings;
-        activeBackend = 'swww';
         const args = ['img', target];
-        activeProcess = spawn('swww', args, {
-          detached: false,
-          stdio: 'ignore'
-        });
-        activeProcess.on('exit', () => {
-          activeProcess = null;
-          activeBackend = null;
-        });
+        const attempt = await spawnBackend('swww', args);
+        if (!attempt.started) {
+          const result = {
+            started: false,
+            reason: `swww falló al aplicar la imagen: ${attempt.failureDetail}`
+          };
+          setTrace({ backend: 'swww', args, selectedWallpaperId: selectedWallpaper.wallpaperId, assetPath: target, outputs: [], result });
+          return result;
+        }
+
+        await killStaleLinuxWallpaperEngine();
+        adoptProcess(attempt, 'swww');
         const result = { started: true, backend: activeBackend };
         setTrace({ backend: activeBackend, args, selectedWallpaperId: selectedWallpaper.wallpaperId, assetPath: target, outputs: [], result });
         return result;
@@ -376,14 +510,18 @@ export function createWallpaperProcessController() {
         return result;
       }
 
-      activeBackend = command;
       const args = [selectedWallpaper.wallpaperId];
-      activeProcess = spawn(command, args, {
-        detached: false,
-        stdio: 'ignore'
-      });
-      activeProcess.unref();
+      const attempt = await spawnBackend(command, args);
+      if (!attempt.started) {
+        const result = {
+          started: false,
+          reason: `${command} falló al iniciar: ${attempt.failureDetail}`
+        };
+        setTrace({ backend: command, args, selectedWallpaperId: selectedWallpaper.wallpaperId, assetPath: asset?.sourcePath ?? null, outputs: [], result });
+        return result;
+      }
 
+      adoptProcess(attempt, command);
       const result = { started: true, backend: activeBackend };
       setTrace({ backend: activeBackend, args, selectedWallpaperId: selectedWallpaper.wallpaperId, assetPath: asset?.sourcePath ?? null, outputs: [], result });
       return result;

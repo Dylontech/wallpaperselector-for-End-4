@@ -43,10 +43,21 @@
 
   let previewProperties = [];
   let previewScaling = 'fill';
-  let previewPropValues = {};
+  let previewPropValues = {}; // only the values the user changed for this wallpaper
+  let previewPlayMusic = true;
+  let previewVolume = 50;
   let pageIndex = 0;
   let pageSize = 24;
   let collapsedSections = { search: false, status: false, monitors: false, diagnostics: false };
+  let sidebarOpen = false;
+
+  function toggleSidebar() {
+    sidebarOpen = !sidebarOpen;
+  }
+
+  function closeSidebar() {
+    sidebarOpen = false;
+  }
 
   function toggleSection(name) {
     collapsedSections = { ...collapsedSections, [name]: !collapsedSections[name] };
@@ -94,7 +105,7 @@
 
   async function refreshAll() {
     status = 'Refreshing library and monitors...';
-    await Promise.all([bridge.refreshDashboard(), bridge.refreshMonitors(), bridge.scanLibrary()]);
+    await bridge.refreshDashboard();
     await loadState();
     status = 'Ready';
   }
@@ -132,28 +143,29 @@
   async function previewItem(item) {
     activePreview = item;
     previewScaling = state.settings?.scaling ?? 'fill';
-    previewPropValues = { ...(state.settings?.wallpaperProperties ?? {}) };
+    previewPlayMusic = state.settings?.playMusic ?? true;
+    previewVolume = state.settings?.volume ?? 50;
+    previewPropValues = { ...(state.settings?.wallpaperProperties?.[item.id] ?? {}) };
+    previewProperties = [];
 
     if (item.sourceType === 'steam-workshop' || item.sourceType === 'local-folder') {
       try {
         const props = await bridge.getWallpaperProperties(item.sourcePath);
-        previewProperties = props;
-        for (const prop of props) {
-          if (previewPropValues[prop.name] === undefined && prop.value !== null) {
-            previewPropValues[prop.name] = prop.type === 'boolean' ? (String(prop.value) === '1' || String(prop.value).toLowerCase() === 'true') : prop.value;
-          }
+        // Another preview may have been opened while this one was loading.
+        if (activePreview === item) {
+          previewProperties = props;
         }
-      } catch {
-        previewProperties = [];
+      } catch (e) {
+        console.error(e);
       }
-    } else {
-      previewProperties = [];
     }
   }
 
   function closePreview() {
     activePreview = null;
     previewProperties = [];
+    previewPlayMusic = true;
+    previewVolume = 50;
   }
 
   function handlePreviewKeydown(event) {
@@ -167,13 +179,39 @@
       return;
     }
 
-    await bridge.updateSettings({ scaling: previewScaling, wallpaperProperties: previewPropValues });
-    await applyWallpaper(activePreview);
+    const item = activePreview;
+    await bridge.updateSettings({
+      scaling: previewScaling,
+      playMusic: previewPlayMusic,
+      volume: previewVolume,
+      wallpaperProperties: { ...(state.settings?.wallpaperProperties ?? {}), [item.id]: previewPropValues }
+    });
+    await applyWallpaper(item);
     closePreview();
   }
 
   function formatArray(value) {
     return Array.isArray(value) ? value.join(', ') : 'none';
+  }
+
+  // The engine prints colors as 0-1 floats and reads "r,g,b" as 0-255 integers.
+  function colorToHex(value) {
+    const text = String(value ?? '');
+    const scale = text.includes('.') ? 255 : 1;
+    const channels = text.split(',').slice(0, 3).map((part) => Math.round(parseFloat(part) * scale));
+    if (channels.length < 3 || channels.some((channel) => !Number.isFinite(channel))) {
+      return '#ffffff';
+    }
+    return `#${channels.map((channel) => Math.max(0, Math.min(255, channel)).toString(16).padStart(2, '0')).join('')}`;
+  }
+
+  function hexToColor(hex) {
+    return [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16)).join(',');
+  }
+
+  function propLabel(prop) {
+    // Untranslated Wallpaper Engine keys such as ui_browse_properties_scheme_color.
+    return prop.description && !prop.description.startsWith('ui_') ? prop.description : prop.name;
   }
 
   function updatePreviewProp(name, value) {
@@ -196,15 +234,29 @@
 
 <svelte:window on:keydown={handlePreviewKeydown} />
 
-<main class="shell">
-  <aside class="sidebar">
+<main class="shell" class:sidebar-visible={sidebarOpen}>
+  <!-- Hamburger button -->
+  <button class="hamburger" on:click={toggleSidebar} aria-label="Toggle sidebar" class:open={sidebarOpen}>
+    <span></span>
+    <span></span>
+    <span></span>
+  </button>
+
+  <!-- Overlay for mobile -->
+  {#if sidebarOpen}
+    <div class="sidebar-overlay" on:click={closeSidebar} role="presentation"></div>
+  {/if}
+
+  <aside class="sidebar" class:open={sidebarOpen}>
     <div class="brand">
       <div class="brand-mark"></div>
       <div>
         <h1>Wallpaper Center</h1>
-        <p>Hyprland native control</p>
+        <p>Hyprland workspace</p>
       </div>
     </div>
+
+    <div class="sidebar-label">Workspace controls</div>
 
     <section class="panel compact section-collapse">
       <button class="section-toggle" on:click={() => toggleSection('search')}>
@@ -345,6 +397,21 @@
                 <option value="default">Default</option>
               </select>
             </label>
+
+            <label class="preview-control">
+              <span>Music</span>
+              <input type="checkbox" bind:checked={previewPlayMusic} />
+            </label>
+
+            {#if previewPlayMusic}
+              <label class="preview-control">
+                <span>Volume</span>
+                <div class="slider-row">
+                  <input type="range" min="0" max="100" step="1" bind:value={previewVolume} />
+                  <span class="slider-val">{previewVolume}%</span>
+                </div>
+              </label>
+            {/if}
           </div>
 
           {#if previewProperties.length > 0}
@@ -352,23 +419,23 @@
               <h3>Wallpaper Properties</h3>
               {#each previewProperties as prop}
                 <label class="preview-control">
-                  <span>{prop.description || prop.name}</span>
+                  <span>{propLabel(prop)}</span>
 
                   {#if prop.type === 'boolean'}
-                    <input type="checkbox" checked={previewPropValues[prop.name] === true || previewPropValues[prop.name] === '1' || previewPropValues[prop.name] === 1} on:change={(e) => updatePreviewProp(prop.name, e.target.checked ? 1 : 0)} />
-                  {:else if prop.type === 'combolist' && prop.options.length > 0}
-                    <select value={previewPropValues[prop.name] ?? prop.value} on:change={(e) => updatePreviewProp(prop.name, parseInt(e.target.value))}>
+                    <input type="checkbox" checked={String(previewPropValues[prop.name] ?? prop.value) === '1'} on:change={(e) => updatePreviewProp(prop.name, e.target.checked ? 1 : 0)} />
+                  {:else if prop.type === 'combo' && prop.options.length > 0}
+                    <select value={previewPropValues[prop.name] ?? prop.value} on:change={(e) => updatePreviewProp(prop.name, e.target.value)}>
                       {#each prop.options as opt}
                         <option value={opt.value}>{opt.label}</option>
                       {/each}
                     </select>
-                  {:else if (prop.type === 'slider' || prop.type === 'slider' || prop.min !== null)}
+                  {:else if prop.type === 'slider'}
                     <div class="slider-row">
-                      <input type="range" min={prop.min ?? 0} max={prop.max ?? 100} step={prop.step ?? 1} value={previewPropValues[prop.name] ?? prop.value ?? 50} on:input={(e) => updatePreviewProp(prop.name, parseFloat(e.target.value))} />
+                      <input type="range" min={prop.min ?? 0} max={prop.max ?? 100} step={prop.step || 'any'} value={previewPropValues[prop.name] ?? prop.value ?? 50} on:input={(e) => updatePreviewProp(prop.name, parseFloat(e.target.value))} />
                       <span class="slider-val">{previewPropValues[prop.name] ?? prop.value ?? 50}</span>
                     </div>
                   {:else if prop.type === 'color'}
-                    <input type="color" value={previewPropValues[prop.name] ?? '#ffffff'} on:change={(e) => updatePreviewProp(prop.name, e.target.value)} />
+                    <input type="color" value={colorToHex(previewPropValues[prop.name] ?? prop.value)} on:change={(e) => updatePreviewProp(prop.name, hexToColor(e.target.value))} />
                   {:else}
                     <input type="text" value={previewPropValues[prop.name] ?? prop.value ?? ''} on:change={(e) => updatePreviewProp(prop.name, e.target.value)} />
                   {/if}
@@ -398,48 +465,93 @@
   </aside>
 
   <section class="content">
+    <header class="topbar">
+      <div>
+        <span class="eyebrow">Wallpaper Center / Dashboard</span>
+        <h2>Your visual workspace</h2>
+      </div>
+      <div class="topbar-status">
+        <span class="status-dot"></span>
+        <span>{status}</span>
+      </div>
+    </header>
+
+    <section class="hero panel">
+      <div class="hero-copy">
+        <span class="eyebrow">CURATED FOR YOUR DESKTOP</span>
+        <h1>Find a background<br /><em>that feels like yours.</em></h1>
+        <p>Browse your local collection and Steam Workshop wallpapers, then apply one to every monitor in seconds.</p>
+        <div class="hero-actions">
+          <button class="btn-primary" on:click={refreshAll}>Refresh library <span>↗</span></button>
+          <button class="btn-ghost" on:click={forceReindex} disabled={reindexing}>{reindexing ? 'Indexing...' : 'Reindex library'}</button>
+        </div>
+      </div>
+      <div class="hero-orbit" aria-hidden="true">
+        <div class="orbit-ring orbit-ring-one"></div>
+        <div class="orbit-ring orbit-ring-two"></div>
+        <div class="orbit-glow"></div>
+        <span class="orbit-star star-one">✦</span>
+        <span class="orbit-star star-two">✧</span>
+        <span class="orbit-star star-three">✦</span>
+      </div>
+    </section>
+
     <section class="stats">
       <article class="stat-card panel">
-        <span>Library</span>
-        <strong>{state.library.length}</strong>
+        <div class="stat-icon stat-icon-blue">✦</div>
+        <div><span>Library</span><strong>{state.library.length}</strong></div>
       </article>
       <article class="stat-card panel">
-        <span>Monitors</span>
-        <strong>{state.monitors.length}</strong>
+        <div class="stat-icon stat-icon-violet">▣</div>
+        <div><span>Monitors</span><strong>{state.monitors.length}</strong></div>
       </article>
       <article class="stat-card panel">
-        <span>Favorites</span>
-        <strong>{state.favorites.length}</strong>
+        <div class="stat-icon stat-icon-pink">♥</div>
+        <div><span>Favorites</span><strong>{state.favorites.length}</strong></div>
       </article>
       <article class="stat-card panel">
-        <span>Collections</span>
-        <strong>{state.collections.length}</strong>
+        <div class="stat-icon stat-icon-green">◎</div>
+        <div><span>Collections</span><strong>{state.collections.length}</strong></div>
       </article>
     </section>
 
     <section class="panel library-panel">
-      <div class="panel-head">
-        <h3>Wallpaper Library</h3>
-        <span class="page-info">{pageIndex * pageSize + 1}&ndash;{Math.min((pageIndex + 1) * pageSize, filteredLibrary().length)} of {filteredLibrary().length}</span>
+      <div class="library-heading">
+        <div>
+          <span class="eyebrow">YOUR COLLECTION</span>
+          <h3>Wallpaper library</h3>
+        </div>
+        <span class="result-count">{filteredLibrary().length} wallpapers</span>
+      </div>
+      <div class="library-toolbar">
+        <label class="search-field">
+          <span>⌕</span>
+          <input bind:value={search} placeholder="Search by name, author or tag" aria-label="Search wallpapers" />
+        </label>
+        <span class="page-info">{filteredLibrary().length > 0 ? pageIndex * pageSize + 1 : 0}&ndash;{Math.min((pageIndex + 1) * pageSize, filteredLibrary().length)} of {filteredLibrary().length}</span>
       </div>
 
       {#if filteredLibrary().length > 0}
         <div class="library-grid">
           {#each filteredLibrary().slice(pageIndex * pageSize, (pageIndex + 1) * pageSize) as item}
-            <article class="library-card">
+            <article class="library-card" class:selected-card={state.selectedWallpaper?.wallpaperId === item.id}>
               <div class="thumbnail" style={`background-image: linear-gradient(135deg, rgba(255,255,255,0.16), rgba(255,255,255,0.04)), url('${toAssetUrl(item.thumbnailPath) ?? ''}')`}>
                 {#if !item.thumbnailPath}
                   <span>No preview</span>
                 {/if}
+                <div class="thumbnail-topline">
+                  <span class="source-badge">{item.sourceType === 'steam-workshop' ? 'Workshop' : 'Local'}</span>
+                  {#if state.selectedWallpaper?.wallpaperId === item.id}<span class="active-badge">Active</span>{/if}
+                </div>
+                <button class="quick-preview" on:click={() => previewItem(item)} aria-label={`Preview ${item.name}`}>↗</button>
               </div>
               <div class="card-body">
                 <div>
-                  <h4>{item.name}</h4>
-                  <p>{item.author}</p>
+                  <h4 title={item.name}>{item.name}</h4>
+                  <p>{item.author} <span class="card-dot">·</span> {item.type}</p>
                 </div>
                 <div class="meta-row">
-                  <span>{item.type}</span>
-                  <span>{item.resolution}</span>
+                  <span class="resolution-pill">{item.resolution}</span>
                 </div>
                 <div class="tag-row">
                   {#each item.tags.slice(0, 4) as tag}
@@ -447,8 +559,8 @@
                   {/each}
                 </div>
                 <div class="card-actions">
-                  <button on:click={() => previewItem(item)}>Preview</button>
-                  <button on:click={() => applyWallpaper(item)}>Apply</button>
+                  <button class="btn-card-secondary" on:click={() => previewItem(item)}>Preview</button>
+                  <button class="btn-card-primary" on:click={() => applyWallpaper(item)}>Apply wallpaper <span>↗</span></button>
                 </div>
               </div>
             </article>
