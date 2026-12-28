@@ -1,14 +1,10 @@
+import { sanitizeSettings } from '../domain/Settings.js';
+
 export function createUpdateSettings({ settingsRepository, dashboardRepository, events }) {
   return async function updateSettings(partialSettings) {
-    const currentSettings = await settingsRepository.load();
-    const nextSettings = { ...currentSettings, ...partialSettings };
-    await settingsRepository.save(nextSettings);
-
-    const currentDashboard = await dashboardRepository.load();
-    const nextDashboard = { ...currentDashboard, settings: nextSettings };
-    await dashboardRepository.save(nextDashboard);
-    events.emit('dashboard:changed', nextDashboard);
-
-    return nextSettings;
+    const settings = await settingsRepository.save(sanitizeSettings(partialSettings));
+    const next = await dashboardRepository.save({ settings });
+    events.emit('dashboard:changed', next);
+    return settings;
   };
 }

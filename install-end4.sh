@@ -22,13 +22,13 @@
 set -euo pipefail
 
 # ─── Colores ──────────────────────────────────────────────────────────────────
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-CYAN='\033[0;36m'
-BOLD='\033[1m'
-NC='\033[0m' # No Color
+RED=$'\033[0;31m'
+GREEN=$'\033[0;32m'
+YELLOW=$'\033[1;33m'
+BLUE=$'\033[0;34m'
+CYAN=$'\033[0;36m'
+BOLD=$'\033[1m'
+NC=$'\033[0m' # No Color
 
 # ─── Configuración ────────────────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -190,8 +190,12 @@ fi
 header "Instalando AppImage"
 
 mkdir -p "$INSTALL_DIR"
-cp "$APPIMAGE_SRC" "$APPIMAGE_DST"
-chmod +x "$APPIMAGE_DST"
+# Copiar y renombrar: sobrescribir un AppImage en ejecución da "Text file busy".
+APPIMAGE_TMP="$(mktemp "${APPIMAGE_DST}.tmp.XXXXXX")"
+cp "$APPIMAGE_SRC" "$APPIMAGE_TMP"
+chmod 755 "$APPIMAGE_TMP"
+mv -f "$APPIMAGE_TMP" "$APPIMAGE_DST"
+install -m 755 "${SCRIPT_DIR}/scripts/wallpaper-center-favorite" "$INSTALL_DIR/"
 ok "AppImage instalado en: $APPIMAGE_DST"
 
 # No iniciar Electron durante la instalación: la aplicación no garantiza que
@@ -227,7 +231,7 @@ if grep -Fq "showWallpaperCenter" "$CONFIG_QML" 2>/dev/null; then
     ok "showWallpaperCenter ya existe en Config.qml"
 else
     # Buscar la línea donde termina utilButtons y agregar la nueva opción
-    if grep -q "showScreenRecord" "$CONFIG_QML" 2>/dev/null; then
+    if grep -q "property bool showScreenRecord: false" "$CONFIG_QML" 2>/dev/null; then
         CONFIG_TMP="$(mktemp "${CONFIG_QML}.tmp.XXXXXX")"
         sed "s/property bool showScreenRecord: false/property bool showScreenRecord: false\n                    property bool showWallpaperCenter: true/" "$CONFIG_QML" > "$CONFIG_TMP"
         chmod --reference="$CONFIG_QML" "$CONFIG_TMP"
@@ -320,32 +324,46 @@ header "Keybinding en Hyprland"
 
 KEYBINDS_FILE="$HOME/.config/hypr/hyprland/keybinds.lua"
 
+# Cada atajo: combinación|comando (en ~/.local/bin)|descripción
+KEYBINDS=(
+    "SUPER + CTRL + W|wallpaper-center|Abrir Wallpaper Center"
+    "SUPER + ALT + Right|wallpaper-center-favorite next|Siguiente wallpaper favorito"
+    "SUPER + ALT + Left|wallpaper-center-favorite prev|Wallpaper favorito anterior"
+)
+
 if [ -f "$KEYBINDS_FILE" ]; then
-    if grep -Fq "wallpaper-center" "$KEYBINDS_FILE" 2>/dev/null; then
-        ok "Keybinding de wallpaper-center ya existe"
-    else
-        if [ "$INTERACTIVE" = true ]; then
-            read -r -p "${BOLD}¿Agregar keybinding SUPER+CTRL+W para abrir Wallpaper Center? [s/N]${NC} " REPLY
-            if [[ "$REPLY" =~ ^[sSyY]$ ]]; then
-                KEYBINDS_TMP="$(mktemp "${KEYBINDS_FILE}.tmp.XXXXXX")"
-                cp -p "$KEYBINDS_FILE" "$KEYBINDS_TMP"
-                printf '\n%s\nhl.bind("SUPER + CTRL + W", hl.dsp.exec_cmd("%s"))\n' \
-                    '-- Wallpaper Center (añadido por install-end4.sh)' "$APPIMAGE_DST" >> "$KEYBINDS_TMP"
-                mv "$KEYBINDS_TMP" "$KEYBINDS_FILE"
-                ok "Keybinding agregado: SUPER + CTRL + W"
-            fi
+    MISSING_BINDS=()
+    for entry in "${KEYBINDS[@]}"; do
+        IFS='|' read -r combo command description <<< "$entry"
+        if grep -Eq "/${command}\"" "$KEYBINDS_FILE"; then
+            ok "Ya existe el atajo: $description"
         else
+            MISSING_BINDS+=("$entry")
+            info "Atajo nuevo: $combo → $description"
+        fi
+    done
+
+    if [ "${#MISSING_BINDS[@]}" -gt 0 ]; then
+        REPLY=s
+        if [ "$INTERACTIVE" = true ]; then
+            read -r -p "${BOLD}¿Agregar estos atajos a Hyprland? [s/N]${NC} " REPLY
+        fi
+        if [[ "$REPLY" =~ ^[sSyY]$ ]]; then
             KEYBINDS_TMP="$(mktemp "${KEYBINDS_FILE}.tmp.XXXXXX")"
             cp -p "$KEYBINDS_FILE" "$KEYBINDS_TMP"
-            printf '\n%s\nhl.bind("SUPER + CTRL + W", hl.dsp.exec_cmd("%s"))\n' \
-                '-- Wallpaper Center (añadido por install-end4.sh)' "$APPIMAGE_DST" >> "$KEYBINDS_TMP"
+            printf '\n%s\n' '-- Wallpaper Center (añadido por install-end4.sh)' >> "$KEYBINDS_TMP"
+            for entry in "${MISSING_BINDS[@]}"; do
+                IFS='|' read -r combo command description <<< "$entry"
+                printf 'hl.bind("%s", hl.dsp.exec_cmd("%s/%s"), { description = "Wallpaper: %s" })\n' \
+                    "$combo" "$INSTALL_DIR" "$command" "$description" >> "$KEYBINDS_TMP"
+            done
             mv "$KEYBINDS_TMP" "$KEYBINDS_FILE"
-            ok "Keybinding agregado: SUPER + CTRL + W (modo automático)"
+            ok "Atajos agregados"
         fi
     fi
 else
     warn "No se encontró keybinds.lua en $KEYBINDS_FILE"
-    warn "Agregá el keybinding manualmente si querés."
+    warn "Agregá los atajos manualmente si querés (ver END4_INTEGRATION.md)."
 fi
 
 # ─── 6. Recargar ─────────────────────────────────────────────────────────────

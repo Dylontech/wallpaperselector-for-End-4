@@ -16,6 +16,10 @@
     refreshMonitors: async () => null,
     applyWallpaper: async () => null,
     updateSettings: async () => null,
+    toggleFavorite: async () => [],
+    createCollection: async () => null,
+    deleteCollection: async () => [],
+    toggleInCollection: async () => [],
     getDiagnostics: async () => ({ monitorState: 'unknown', wallpaper: null }),
     getWallpaperProperties: async () => [],
     onStateChanged: () => () => {}
@@ -32,6 +36,8 @@
   };
 
   let search = '';
+  let view = 'all'; // 'all', 'favorites' or a collection id
+  let newCollectionName = '';
   let status = 'Ready';
   let reindexing = false;
   let lastIndexedAt = null;
@@ -42,10 +48,8 @@
   };
 
   let previewProperties = [];
-  let previewScaling = 'fill';
   let previewPropValues = {}; // only the values the user changed for this wallpaper
-  let previewPlayMusic = true;
-  let previewVolume = 50;
+  let previewSettings = {};
   let pageIndex = 0;
   let pageSize = 24;
   let collapsedSections = { search: false, status: false, monitors: false, diagnostics: false };
@@ -64,8 +68,7 @@
   }
 
   function goToPage(page) {
-    const total = Math.ceil(filteredLibrary().length / pageSize);
-    pageIndex = Math.max(0, Math.min(page, total - 1));
+    pageIndex = Math.max(0, Math.min(page, pageCount - 1));
   }
 
   function toAssetUrl(filePath) {
@@ -77,25 +80,70 @@
       return filePath;
     }
 
-    if (import.meta.env.DEV) {
-      return encodeURI(`/@fs${filePath}`);
-    }
-
-    return encodeURI(`file://${filePath}`);
+    // encodeURI leaves "#" and "?" alone, which would cut the path short.
+    const encoded = filePath.split('/').map(encodeURIComponent).join('/');
+    return import.meta.env.DEV ? `/@fs${encoded}` : `file://${encoded}`;
   }
 
-  const filteredLibrary = () => {
-    const query = search.trim().toLowerCase();
+  function isVideoFile(filePath) {
+    return /\.(mp4|webm|ogv|mkv|mov)$/i.test(filePath ?? '');
+  }
+
+  function filterLibrary(library, text) {
+    const query = text.trim().toLowerCase();
     if (!query) {
-      return state.library;
+      return library;
     }
 
-    return state.library.filter((item) => {
+    return library.filter((item) => {
       return [item.name, item.author, item.type, ...(item.tags ?? [])]
         .filter(Boolean)
         .some((value) => String(value).toLowerCase().includes(query));
     });
-  };
+  }
+
+  function filterByView(library, currentView, favorites, collections) {
+    if (currentView === 'all') {
+      return library;
+    }
+    const ids = currentView === 'favorites'
+      ? favorites
+      : collections.find((item) => item.id === currentView)?.wallpaperIds ?? [];
+    return library.filter((item) => ids.includes(item.id));
+  }
+
+  async function addCollection() {
+    const name = newCollectionName.trim();
+    if (!name) {
+      return;
+    }
+    const collection = await bridge.createCollection(name);
+    if (collection) {
+      newCollectionName = '';
+      status = `Collection ${name} created. Open a preview to add wallpapers.`;
+    } else {
+      status = `A collection named ${name} already exists`;
+    }
+  }
+
+  async function removeCollection(collection) {
+    if (window.confirm(`Delete the collection "${collection.name}"? The wallpapers are kept.`)) {
+      view = 'all';
+      await bridge.deleteCollection(collection.id);
+    }
+  }
+
+  function resetPage(_search, _view) {
+    pageIndex = 0;
+  }
+
+  $: activeCollection = state.collections.find((item) => item.id === view) ?? null;
+  $: resetPage(search, view);
+  $: filteredLibrary = filterLibrary(filterByView(state.library, view, state.favorites, state.collections), search);
+  $: pageCount = Math.max(1, Math.ceil(filteredLibrary.length / pageSize));
+  $: if (pageIndex >= pageCount) {
+    pageIndex = pageCount - 1;
+  }
 
   async function loadState() {
     state = await bridge.getState();
@@ -115,7 +163,7 @@
     reindexing = true;
     status = 'Reindexing library...';
     try {
-      await bridge.scanLibrary({ force: true });
+      await bridge.scanLibrary();
       await loadState();
       status = 'Reindex complete';
       lastIndexedAt = state.lastIndexedAt ?? Date.now();
@@ -130,7 +178,7 @@
 
   async function applyWallpaper(item) {
     status = `Applying ${item.name}...`;
-    const result = await bridge.applyWallpaper({ wallpaperId: item.id, mode: 'single', asset: item });
+    const result = await bridge.applyWallpaper({ wallpaperId: item.id, mode: 'single' });
     await loadState();
     if (result?.started) {
       status = `Selected ${item.name}`;
@@ -142,9 +190,8 @@
 
   async function previewItem(item) {
     activePreview = item;
-    previewScaling = state.settings?.scaling ?? 'fill';
-    previewPlayMusic = state.settings?.playMusic ?? true;
-    previewVolume = state.settings?.volume ?? 50;
+    const { scaling, fps, playMusic, volume, particles, parallax, mouseInteractive } = state.settings ?? {};
+    previewSettings = { scaling, fps, playMusic, volume, particles, parallax, mouseInteractive };
     previewPropValues = { ...(state.settings?.wallpaperProperties?.[item.id] ?? {}) };
     previewProperties = [];
 
@@ -164,8 +211,6 @@
   function closePreview() {
     activePreview = null;
     previewProperties = [];
-    previewPlayMusic = true;
-    previewVolume = 50;
   }
 
   function handlePreviewKeydown(event) {
@@ -181,9 +226,7 @@
 
     const item = activePreview;
     await bridge.updateSettings({
-      scaling: previewScaling,
-      playMusic: previewPlayMusic,
-      volume: previewVolume,
+      ...previewSettings,
       wallpaperProperties: { ...(state.settings?.wallpaperProperties ?? {}), [item.id]: previewPropValues }
     });
     await applyWallpaper(item);
@@ -375,6 +418,7 @@
               <p>{activePreview.author} · {activePreview.type}</p>
             </div>
             <div class="preview-actions">
+              <button aria-pressed={state.favorites.includes(activePreview.id)} on:click={() => bridge.toggleFavorite(activePreview.id)}>{state.favorites.includes(activePreview.id) ? '♥ Favorite' : '♡ Favorite'}</button>
               <button on:click={applyPreviewWallpaper}>Apply</button>
             </div>
           </div>
@@ -387,10 +431,25 @@
             {/each}
           </div>
 
+          {#if state.collections.length > 0}
+            <div class="view-row preview-collections">
+              <span class="muted">Collections</span>
+              {#each state.collections as collection (collection.id)}
+                <button
+                  class="view-chip"
+                  class:active={collection.wallpaperIds.includes(activePreview.id)}
+                  aria-pressed={collection.wallpaperIds.includes(activePreview.id)}
+                  on:click={() => bridge.toggleInCollection(collection.id, activePreview.id)}
+                >{collection.name}</button>
+              {/each}
+            </div>
+          {/if}
+
+          {#if ['steam-workshop', 'local-folder'].includes(activePreview.sourceType)}
           <div class="preview-controls">
             <label class="preview-control">
               <span>Scaling</span>
-              <select bind:value={previewScaling}>
+              <select bind:value={previewSettings.scaling}>
                 <option value="fill">Fill</option>
                 <option value="fit">Fit</option>
                 <option value="stretch">Stretch</option>
@@ -400,19 +459,41 @@
 
             <label class="preview-control">
               <span>Music</span>
-              <input type="checkbox" bind:checked={previewPlayMusic} />
+              <input type="checkbox" bind:checked={previewSettings.playMusic} />
             </label>
 
-            {#if previewPlayMusic}
+            {#if previewSettings.playMusic}
               <label class="preview-control">
                 <span>Volume</span>
                 <div class="slider-row">
-                  <input type="range" min="0" max="100" step="1" bind:value={previewVolume} />
-                  <span class="slider-val">{previewVolume}%</span>
+                  <input type="range" min="0" max="100" step="1" bind:value={previewSettings.volume} />
+                  <span class="slider-val">{previewSettings.volume}%</span>
                 </div>
               </label>
             {/if}
+
+            <label class="preview-control">
+              <span>FPS limit</span>
+              <div class="slider-row">
+                <input type="range" min="10" max="144" step="1" bind:value={previewSettings.fps} />
+                <span class="slider-val">{previewSettings.fps}</span>
+              </div>
+            </label>
+            <label class="preview-control">
+              <span>Particles</span>
+              <input type="checkbox" bind:checked={previewSettings.particles} />
+            </label>
+            <label class="preview-control">
+              <span>Parallax</span>
+              <input type="checkbox" bind:checked={previewSettings.parallax} />
+            </label>
+            <label class="preview-control">
+              <span>Mouse interaction</span>
+              <input type="checkbox" bind:checked={previewSettings.mouseInteractive} />
+            </label>
           </div>
+
+          {/if}
 
           {#if previewProperties.length > 0}
             <div class="preview-properties">
@@ -446,8 +527,8 @@
 
           <div class="preview-canvas">
             {#if activePreview.previewKind === 'html' && activePreview.previewPath}
-              <iframe class="html-preview modal-preview" src={toAssetUrl(activePreview.previewPath)} title={activePreview.name}></iframe>
-            {:else if activePreview.previewPath && ['image', 'local-file', 'steam-workshop', 'local-folder'].includes(activePreview.sourceType)}
+              <iframe sandbox="allow-scripts" class="html-preview modal-preview" src={toAssetUrl(activePreview.previewPath)} title={activePreview.name}></iframe>
+            {:else if activePreview.previewPath && !isVideoFile(activePreview.previewPath)}
               <img class="media-preview modal-preview" src={toAssetUrl(activePreview.previewPath)} alt={activePreview.name} />
             {:else if activePreview.previewPath}
               <video class="media-preview modal-preview" src={toAssetUrl(activePreview.previewPath)} controls muted autoplay loop></video>
@@ -521,19 +602,34 @@
           <span class="eyebrow">YOUR COLLECTION</span>
           <h3>Wallpaper library</h3>
         </div>
-        <span class="result-count">{filteredLibrary().length} wallpapers</span>
+        <span class="result-count">{filteredLibrary.length} wallpapers</span>
       </div>
       <div class="library-toolbar">
         <label class="search-field">
           <span>⌕</span>
           <input bind:value={search} placeholder="Search by name, author or tag" aria-label="Search wallpapers" />
         </label>
-        <span class="page-info">{filteredLibrary().length > 0 ? pageIndex * pageSize + 1 : 0}&ndash;{Math.min((pageIndex + 1) * pageSize, filteredLibrary().length)} of {filteredLibrary().length}</span>
+        <span class="page-info">{filteredLibrary.length > 0 ? pageIndex * pageSize + 1 : 0}&ndash;{Math.min((pageIndex + 1) * pageSize, filteredLibrary.length)} of {filteredLibrary.length}</span>
       </div>
 
-      {#if filteredLibrary().length > 0}
+      <div class="view-row">
+        <button class="view-chip" class:active={view === 'all'} on:click={() => (view = 'all')}>All</button>
+        <button class="view-chip" class:active={view === 'favorites'} on:click={() => (view = 'favorites')}>♥ Favorites ({state.favorites.length})</button>
+        {#each state.collections as collection (collection.id)}
+          <button class="view-chip" class:active={view === collection.id} on:click={() => (view = collection.id)}>{collection.name} ({collection.wallpaperIds.length})</button>
+        {/each}
+        <form class="view-form" on:submit|preventDefault={addCollection}>
+          <input bind:value={newCollectionName} maxlength="60" placeholder="New collection" aria-label="New collection name" />
+          <button class="btn-sm" type="submit" disabled={!newCollectionName.trim()}>Add</button>
+        </form>
+        {#if activeCollection}
+          <button class="btn-sm" on:click={() => removeCollection(activeCollection)}>Delete collection</button>
+        {/if}
+      </div>
+
+      {#if filteredLibrary.length > 0}
         <div class="library-grid">
-          {#each filteredLibrary().slice(pageIndex * pageSize, (pageIndex + 1) * pageSize) as item}
+          {#each filteredLibrary.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize) as item}
             <article class="library-card" class:selected-card={state.selectedWallpaper?.wallpaperId === item.id}>
               <div class="thumbnail" style={`background-image: linear-gradient(135deg, rgba(255,255,255,0.16), rgba(255,255,255,0.04)), url('${toAssetUrl(item.thumbnailPath) ?? ''}')`}>
                 {#if !item.thumbnailPath}
@@ -543,6 +639,13 @@
                   <span class="source-badge">{item.sourceType === 'steam-workshop' ? 'Workshop' : 'Local'}</span>
                   {#if state.selectedWallpaper?.wallpaperId === item.id}<span class="active-badge">Active</span>{/if}
                 </div>
+                <button
+                  class="favorite-toggle"
+                  class:active={state.favorites.includes(item.id)}
+                  aria-pressed={state.favorites.includes(item.id)}
+                  aria-label={`Favorite ${item.name}`}
+                  on:click={() => bridge.toggleFavorite(item.id)}
+                >{state.favorites.includes(item.id) ? '♥' : '♡'}</button>
                 <button class="quick-preview" on:click={() => previewItem(item)} aria-label={`Preview ${item.name}`}>↗</button>
               </div>
               <div class="card-body">
@@ -570,16 +673,26 @@
         <div class="pagination">
           <button class="btn-sm" on:click={() => goToPage(pageIndex - 1)} disabled={pageIndex <= 0}>Previous</button>
           <span class="page-dots">
-            {#each Array(Math.ceil(filteredLibrary().length / pageSize)) as _, i}
+            {#each Array(pageCount) as _, i}
               <button class="page-btn" class:active={i === pageIndex} on:click={() => goToPage(i)}>{i + 1}</button>
             {/each}
           </span>
-          <button class="btn-sm" on:click={() => goToPage(pageIndex + 1)} disabled={pageIndex >= Math.ceil(filteredLibrary().length / pageSize) - 1}>Next</button>
+          <button class="btn-sm" on:click={() => goToPage(pageIndex + 1)} disabled={pageIndex >= pageCount - 1}>Next</button>
         </div>
       {:else}
         <div class="empty-state">
-          <h4>No wallpapers indexed yet</h4>
-          <p>Steam Workshop scanning will populate this view automatically once the backend detects content.</p>
+          {#if search.trim()}
+            <h4>No matches for "{search.trim()}"</h4>
+          {:else if view === 'favorites'}
+            <h4>No favorites yet</h4>
+            <p>Mark wallpapers with ♡, then switch between them with SUPER + ALT + ← / →.</p>
+          {:else if activeCollection}
+            <h4>This collection is empty</h4>
+            <p>Open a wallpaper preview and pick this collection to add it.</p>
+          {:else}
+            <h4>No wallpapers indexed yet</h4>
+            <p>Steam Workshop scanning will populate this view automatically once the backend detects content.</p>
+          {/if}
         </div>
       {/if}
     </section>

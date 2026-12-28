@@ -1,20 +1,46 @@
+export const SCALING_MODES = ['fill', 'fit', 'stretch', 'default'];
+
 export function createDefaultSettings() {
   return {
     scaling: 'fill',
-    fps: 60,
-    quality: 'high',
+    fps: 30,
+    playMusic: false,
     volume: 50,
-    muted: false,
-    playMusic: true,
-    pauseMusic: false,
-    mouseInteractive: false,
-    parallax: false,
+    mouseInteractive: true,
+    parallax: true,
     particles: true,
-    speed: 1,
-    renderMode: 'auto',
     pauseOnFullscreen: true,
     wallpaperProperties: {} // { [wallpaperId]: { [property]: value } }
   };
 }
 
-export const SCALING_MODES = ['fill', 'fit', 'stretch', 'default'];
+const isBoolean = (value) => typeof value === 'boolean';
+const isNumberBetween = (min, max) => (value) => Number.isFinite(value) && value >= min && value <= max;
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isPropertyValue = (value) => ['string', 'number', 'boolean'].includes(typeof value);
+
+const VALIDATORS = {
+  scaling: (value) => SCALING_MODES.includes(value),
+  fps: isNumberBetween(1, 240),
+  playMusic: isBoolean,
+  volume: isNumberBetween(0, 100),
+  mouseInteractive: isBoolean,
+  parallax: isBoolean,
+  particles: isBoolean,
+  pauseOnFullscreen: isBoolean,
+  wallpaperProperties: (value) => isPlainObject(value)
+    && Object.values(value).every((props) => isPlainObject(props) && Object.values(props).every(isPropertyValue))
+};
+
+// Keeps only known settings with valid values. Used for anything that comes
+// from the renderer or from disk.
+export function sanitizeSettings(input) {
+  if (!isPlainObject(input)) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(VALIDATORS)
+      .filter(([key, isValid]) => Object.hasOwn(input, key) && isValid(input[key]))
+      .map(([key]) => [key, input[key]])
+  );
+}

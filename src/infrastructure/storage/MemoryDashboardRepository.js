@@ -1,4 +1,4 @@
-export function createMemoryDashboardRepository() {
+export function createMemoryDashboardRepository(initial = {}) {
   let value = {
     library: [],
     monitors: [],
@@ -7,7 +7,8 @@ export function createMemoryDashboardRepository() {
     favorites: [],
     collections: [],
     settings: null,
-    lastIndexedAt: null
+    lastIndexedAt: null,
+    ...initial
   };
 
   return {

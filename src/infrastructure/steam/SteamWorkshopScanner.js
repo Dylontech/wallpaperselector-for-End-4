@@ -5,10 +5,7 @@ import crypto from 'node:crypto';
 import { createWallpaperAsset } from '../../core/domain/WallpaperAsset.js';
 
 const CACHE_DIR = path.join(os.homedir(), '.cache', 'wallpaper-center');
-const CACHE_FILE = path.join(CACHE_DIR, 'workshop-index.json');
 const THUMBNAIL_DIR = path.join(CACHE_DIR, 'thumbnails');
-const CACHE_TTL = 1000 * 60 * 60 * 24; // 24 hours
-const CACHE_VERSION = 3;
 
 const WORKSHOP_APP_ID = '431960';
 const DEFAULT_STEAM_ROOT = path.join(os.homedir(), '.local/share/Steam');
@@ -43,29 +40,6 @@ async function ensureCacheDir() {
   try {
     await fs.mkdir(CACHE_DIR, { recursive: true });
     await fs.mkdir(THUMBNAIL_DIR, { recursive: true });
-  } catch {
-    // ignore
-  }
-}
-
-async function readCache() {
-  try {
-    const raw = await fs.readFile(CACHE_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (parsed?.version !== CACHE_VERSION) {
-      return { ts: 0, version: CACHE_VERSION, items: [] };
-    }
-
-    return parsed;
-  } catch {
-    return { ts: 0, version: CACHE_VERSION, items: [] };
-  }
-}
-
-async function writeCache(data) {
-  try {
-    await ensureCacheDir();
-    await fs.writeFile(CACHE_FILE, JSON.stringify(data, null, 2), 'utf8');
   } catch {
     // ignore
   }
@@ -118,7 +92,15 @@ async function fileExistsSafe(filePath) {
   }
 }
 
-async function copyOrCreateThumbnail(sourcePath, cachePath, fallbackMeta) {
+async function copyOrCreateThumbnail(...args) {
+  try {
+    return await writeThumbnail(...args);
+  } catch {
+    return null; // one bad thumbnail must not abort the whole scan
+  }
+}
+
+async function writeThumbnail(sourcePath, cachePath, fallbackMeta) {
   await ensureCacheDir();
 
   const ext = path.extname(sourcePath).toLowerCase();
@@ -146,6 +128,7 @@ async function copyOrCreateThumbnail(sourcePath, cachePath, fallbackMeta) {
 
 async function resolveWorkshopPreviewPath(workshopFolder, metadata) {
   const candidateNames = [
+    metadata.preview, // the key Wallpaper Engine writes in project.json
     metadata.previewfile,
     metadata.thumbnail,
     'preview.png',
@@ -165,7 +148,7 @@ async function resolveWorkshopPreviewPath(workshopFolder, metadata) {
     'background.jpg',
     'background.jpeg',
     'background.webp'
-  ].filter(Boolean);
+  ].filter((name) => typeof name === 'string' && name);
 
   for (const candidateName of candidateNames) {
     const candidatePath = path.join(workshopFolder, candidateName);
@@ -221,6 +204,18 @@ async function scanWorkshopFolder(workshopFolder) {
 
   metadata._resolvedPreviewPath = await resolveWorkshopPreviewPath(workshopFolder, metadata);
   return buildAssetFromWorkshopFolder(workshopFolder, metadata);
+}
+
+async function attachThumbnail(item, label) {
+  const isHtml = item.previewKind === 'html';
+  const cacheKey = item.metadata._fingerprint;
+  item.thumbnailPath = await copyOrCreateThumbnail(item.previewPath ?? item.sourcePath, path.join(THUMBNAIL_DIR, cacheKey), {
+    title: item.name,
+    subtitle: isHtml ? 'HTML preview' : `${label} wallpaper`,
+    accent: isHtml ? '#8f7bff' : '#2df2bf',
+    label: isHtml ? 'HTML' : label
+  });
+  item._fingerprint = cacheKey;
 }
 
 async function discoverSteamRoots() {
@@ -292,7 +287,7 @@ export function createSteamWorkshopScanner() {
         const item = await scanWorkshopFolder(full); // treat folder with project.json similarly
         if (item) {
           item.sourceType = 'local-folder';
-          item._fingerprint = sha1(JSON.stringify(item.metadata || {}) + '|' + item.sourcePath);
+          await attachThumbnail(item, 'Local');
           found.push(item);
         } else if (depth < LOCAL_SCAN_MAX_DEPTH) {
           await scanLocalDirectory(full, depth + 1, found);
@@ -315,20 +310,10 @@ export function createSteamWorkshopScanner() {
   }
 
   return {
-    async scan(options = {}) {
-      const force = Boolean(options.force);
-
-      try {
-        const cache = await readCache();
-        const now = Date.now();
-        if (!force && cache && (now - (cache.ts || 0) < CACHE_TTL) && Array.isArray(cache.items)) {
-          return cache.items;
-        }
-      } catch {
-        // ignore cache errors
-      }
-
-      const roots = await discoverSteamRoots();
+    async scan() {
+      // Resolve symlinks so a linked Steam folder is not scanned twice.
+      const steamRoots = await discoverSteamRoots();
+      const roots = new Set(await Promise.all(steamRoots.map((root) => fs.realpath(root).catch(() => root))));
       const discovered = [];
 
       for (const root of roots) {
@@ -343,20 +328,7 @@ export function createSteamWorkshopScanner() {
           const folder = path.join(workshopContentPath, entry.name);
           const item = await scanWorkshopFolder(folder);
           if (item) {
-            const source = item.thumbnailSourcePath ?? item.previewPath ?? folder;
-            const cacheKey = item.metadata?._fingerprint ?? sha1(`${source}|${item.id}|${item.name}`);
-            const cacheExt = path.extname(source).toLowerCase();
-            const thumbnailCachePath = path.join(THUMBNAIL_DIR, cacheKey);
-            const thumb = await copyOrCreateThumbnail(source, thumbnailCachePath, {
-              title: item.name,
-              subtitle: item.previewKind === 'html' ? 'HTML preview' : 'Workshop wallpaper',
-              accent: item.previewKind === 'html' ? '#8f7bff' : '#2df2bf',
-              label: item.previewKind === 'html' ? 'HTML' : 'Workshop'
-            });
-            item.thumbnailPath = thumb;
-            item.previewPath = item.previewPath ?? source;
-            item.previewKind = item.previewKind ?? (cacheExt === '.html' ? 'html' : 'file');
-            item._fingerprint = cacheKey;
+            await attachThumbnail(item, 'Workshop');
             discovered.push(item);
           }
         }
@@ -375,16 +347,7 @@ export function createSteamWorkshopScanner() {
         }
       }
 
-      const items = [...byFingerprint.values()];
-
-      // write cache
-      try {
-        await writeCache({ ts: Date.now(), version: CACHE_VERSION, items });
-      } catch {
-        // ignore cache write errors
-      }
-
-      return items;
+      return [...byFingerprint.values()];
     }
   };
 }

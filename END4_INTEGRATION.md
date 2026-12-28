@@ -141,7 +141,10 @@ En `~/.config/hypr/hyprland/keybinds.lua`:
 
 ```lua
 -- Wallpaper Center
-keybind({ mod4, "CTRL" }, "W", "exec", "/home/USUARIO/.local/bin/wallpaper-center")
+hl.bind("SUPER + CTRL + W", hl.dsp.exec_cmd("/home/USUARIO/.local/bin/wallpaper-center"))
+-- Carrusel de favoritos (funciona con la app abierta o cerrada)
+hl.bind("SUPER + ALT + Right", hl.dsp.exec_cmd("/home/USUARIO/.local/bin/wallpaper-center-favorite next"))
+hl.bind("SUPER + ALT + Left", hl.dsp.exec_cmd("/home/USUARIO/.local/bin/wallpaper-center-favorite prev"))
 ```
 
 Luego recargá Hyprland:

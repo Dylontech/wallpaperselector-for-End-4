@@ -83,13 +83,15 @@ export function createHyprlandService({ pollInterval = 2500 } = {}) {
       }
     });
 
-    eventsProc.on('exit', () => {
+    // Fall back to polling if the events stream dies or hyprctl is missing.
+    const fallBackToPolling = () => {
       eventsProc = null;
-      if (running) {
-        // fallback to polling if events stream dies
+      if (running && !pollTimer) {
         pollTimer = setInterval(snapshotAndEmitIfChanged, pollInterval);
       }
-    });
+    };
+    eventsProc.on('error', fallBackToPolling);
+    eventsProc.on('exit', fallBackToPolling);
 
     return true;
   }

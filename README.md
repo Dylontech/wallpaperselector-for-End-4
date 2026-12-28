@@ -27,6 +27,19 @@ npm run build:linux
 Mirá [`END4_INTEGRATION.md`](./END4_INTEGRATION.md) para integrar Wallpaper Center
 en tu setup de end-4 dots-hyprland (botón en la barra de Quickshell + keybinding).
 
+## Favoritos desde el teclado
+
+Marcá wallpapers con el corazón y recorrelos en carrusel, con la app abierta o cerrada:
+
+```bash
+wallpaper-center-favorite next   # SUPER + ALT + →
+wallpaper-center-favorite prev   # SUPER + ALT + ←
+```
+
+`install-end4.sh` instala el comando (`scripts/wallpaper-center-favorite`) y agrega los
+atajos a Hyprland. Si la app está cerrada, el primer cambio tarda unos segundos y la app
+queda 5 minutos en espera, sin ventana, para que los siguientes sean inmediatos.
+
 ## Development
 
 ```bash

@@ -51,7 +51,7 @@ test('parses linux-wallpaperengine --list-properties output', () => {
 test('pauseOnFullscreen selects the engine flag', () => {
   const base = { assetsDir: '/a', wallpaperPath: '/w', outputs: ['DP-1'] };
   assert.ok(buildWallpaperEngineArgs(base).includes('--fullscreen-pause-only-active'));
-  assert.ok(buildWallpaperEngineArgs({ ...base, pauseOnFullscreen: false }).includes('--no-fullscreen-pause'));
+  assert.ok(buildWallpaperEngineArgs({ ...base, settings: { pauseOnFullscreen: false } }).includes('--no-fullscreen-pause'));
 });
 
 test('spawnBackend reports startup failures', async () => {
@@ -76,4 +76,15 @@ test('backends survive the app exiting while writing to stderr', async () => {
   assert.equal(code, 0);
   await new Promise((resolve) => setTimeout(resolve, 2000));
   await fs.access(marker);
+});
+
+test('audio and rendering settings become engine flags', () => {
+  const base = { assetsDir: '/a', wallpaperPath: '/w', outputs: ['DP-1'] };
+  assert.ok(buildWallpaperEngineArgs(base).includes('--silent'));
+
+  const args = buildWallpaperEngineArgs({ ...base, settings: { playMusic: true, volume: 0, fps: 60, particles: false } });
+  assert.equal(args.includes('--silent'), false);
+  assert.equal(args[args.indexOf('--volume') + 1], '0');
+  assert.equal(args[args.indexOf('--fps') + 1], '60');
+  assert.ok(args.includes('--disable-particles'));
 });
