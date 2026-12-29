@@ -12,6 +12,7 @@ export function createGetDashboardState({ settingsRepository, dashboardRepositor
       library: dashboard.library ?? [],
       monitors: dashboard.monitors ?? [],
       selectedWallpaper: dashboard.selectedWallpaper ?? null,
+      live: dashboard.live ?? false,
       history: dashboard.history ?? [],
       favorites: dashboard.favorites ?? [],
       collections: dashboard.collections ?? [],

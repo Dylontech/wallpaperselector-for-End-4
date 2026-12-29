@@ -10,5 +10,5 @@ export function registerIpcHandlers(ipcMain, container) {
   ipcMain.handle('app:toggleInCollection', async (_event, collectionId, wallpaperId) => container.toggleInCollection(collectionId, wallpaperId));
   ipcMain.handle('app:updateSettings', async (_event, payload) => container.updateSettings(payload));
   ipcMain.handle('app:getDiagnostics', async () => container.getDiagnostics());
-  ipcMain.handle('app:getWallpaperProperties', async (_event, assetSourcePath) => container.getWallpaperProperties(assetSourcePath));
+  ipcMain.handle('app:getWallpaperProperties', async (_event, assetSourcePath, values) => container.getWallpaperProperties(assetSourcePath, values));
 }

@@ -3,6 +3,7 @@ export function createMemoryDashboardRepository(initial = {}) {
     library: [],
     monitors: [],
     selectedWallpaper: null,
+    live: false,
     history: [],
     favorites: [],
     collections: [],

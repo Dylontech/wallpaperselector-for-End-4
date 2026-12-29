@@ -7,9 +7,11 @@ export function createDefaultSettings() {
     playMusic: false,
     volume: 50,
     mouseInteractive: true,
+    mousePan: true, // explore wallpapers larger than the screen with the mouse
     parallax: true,
     particles: true,
     pauseOnFullscreen: true,
+    systemColors: true, // recolor the desktop from the wallpaper (end-4)
     wallpaperProperties: {} // { [wallpaperId]: { [property]: value } }
   };
 }
@@ -25,9 +27,11 @@ const VALIDATORS = {
   playMusic: isBoolean,
   volume: isNumberBetween(0, 100),
   mouseInteractive: isBoolean,
+  mousePan: isBoolean,
   parallax: isBoolean,
   particles: isBoolean,
   pauseOnFullscreen: isBoolean,
+  systemColors: isBoolean,
   wallpaperProperties: (value) => isPlainObject(value)
     && Object.values(value).every((props) => isPlainObject(props) && Object.values(props).every(isPropertyValue))
 };

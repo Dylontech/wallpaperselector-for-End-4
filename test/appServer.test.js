@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { startShortcutServer } from '../electron/shortcutServer.js';
+import { startAppServer } from '../src/infrastructure/ipc/appServer.js';
 
 test('the shortcut script reaches the running app, or starts it when closed', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wallpaper-center-shortcut-'));
@@ -17,10 +17,12 @@ test('the shortcut script reaches the running app, or starts it when closed', as
   const run = (arg) => promisify(execFile)(script, [arg], { env: { ...process.env, XDG_RUNTIME_DIR: dir } });
 
   assert.equal((await run('next')).stdout, 'started --next-favorite\n');
+  await fs.writeFile(path.join(dir, 'wallpaper-centerd'), '#!/bin/sh\necho "service $1"\n', { mode: 0o755 });
+  assert.equal((await run('prev')).stdout, 'service --prev\n', 'the service is preferred');
 
   await fs.writeFile(path.join(dir, 'wallpaper-center.sock'), ''); // stale file
   const steps = [];
-  const server = startShortcutServer((step) => steps.push(step), dir);
+  const server = startAppServer({ onStep: (step) => steps.push(step), runtimeDir: dir });
   await once(server, 'listening');
   assert.equal((await run('next')).stdout, '');
   assert.equal((await run('prev')).stdout, '');

@@ -5,6 +5,7 @@ export function createWallpaperAsset(input) {
     author: input.author ?? 'Unknown',
     tags: Array.isArray(input.tags) ? input.tags : [],
     resolution: input.resolution ?? 'Unknown',
+    portrait: input.portrait ?? false, // taller than wide, like a phone wallpaper
     type: input.type ?? 'unknown',
     thumbnailPath: input.thumbnailPath ?? null,
     thumbnailSourcePath: input.thumbnailSourcePath ?? null,

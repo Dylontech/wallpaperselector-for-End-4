@@ -3,6 +3,10 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { findSwitchScript, isShellPatched } from '../end4/end4.js';
+import { prepareExtension } from './engineExtension.js';
+import { cleanPropertyText, readProjectProperties, visibleProperties } from './projectProperties.js';
+import { findBrowserLibrary, prepareBrowserFolder, prepareWebWallpaper } from './webWallpaper.js';
 
 const commandExists = async (command) => {
   try {
@@ -15,7 +19,14 @@ const commandExists = async (command) => {
   }
 };
 
+async function findMissingCommands(commands) {
+  const found = await Promise.all(commands.map(commandExists));
+  return commands.filter((_command, index) => !found[index]);
+}
+
 export const ENGINE = 'linux-wallpaperengine';
+const KILL_GRACE_MS = 1500;
+const DRAW_GRACE_MS = 5000;
 
 // Every engine of this user, including ones started by an earlier session.
 async function listEnginePids() {
@@ -29,22 +40,52 @@ async function listEnginePids() {
   }
 }
 
-function killPids(pids) {
-  for (const pid of pids) {
-    try {
-      process.kill(pid, 'SIGTERM');
-    } catch {
-      // already gone
-    }
+// Process ids of the engines that are drawing, or null when Hyprland cannot tell.
+async function listVisibleEnginePids() {
+  try {
+    const { stdout } = await promisify(execFile)('hyprctl', ['layers', '-j']);
+    return Object.values(JSON.parse(stdout))
+      .flatMap((monitor) => Object.values(monitor.levels).flat())
+      .filter((layer) => layer.namespace === ENGINE)
+      .map((layer) => layer.pid);
+  } catch {
+    return null;
   }
+}
+
+// Loading a wallpaper takes a moment, and the screen would be empty meanwhile.
+async function waitUntilVisible(child) {
+  for (let waited = 0; waited < DRAW_GRACE_MS && child.exitCode === null && child.signalCode === null; waited += 100) {
+    const visible = await listVisibleEnginePids();
+    if (visible === null || visible.includes(child.pid)) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+function signalPids(pids, signal) {
+  return pids.filter((pid) => {
+    try {
+      return process.kill(pid, signal);
+    } catch {
+      return false; // already gone
+    }
+  });
+}
+
+// An engine that is stuck (e.g. waiting for the audio server) ignores SIGTERM.
+async function killPids(pids) {
+  let alive = signalPids(pids, 'SIGTERM');
+  for (let waited = 0; alive.length > 0 && waited < KILL_GRACE_MS; waited += 50) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    alive = signalPids(alive, 0);
+  }
+  signalPids(alive, 'SIGKILL');
 }
 
 function normalizeAssetPath(asset) {
   return asset?.previewPath ?? asset?.thumbnailSourcePath ?? asset?.sourcePath ?? null;
-}
-
-function cleanPropertyText(text) {
-  return text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 // Parses the output of `linux-wallpaperengine --list-properties`:
@@ -168,28 +209,6 @@ async function discoverWallpaperEngineAssetsDir() {
   return null;
 }
 
-async function discoverEnd4SwitchScript() {
-  const envScript = process.env.WC_END4_SWITCHWALL;
-  if (envScript && await pathExists(envScript)) {
-    return envScript;
-  }
-
-  const xdgConfigHome = process.env.XDG_CONFIG_HOME
-    || path.join(os.homedir(), '.config');
-  const candidates = [
-    path.join(os.homedir(), '.config', 'quickshell', 'ii', 'scripts', 'colors', 'switchwall.sh'),
-    path.join(xdgConfigHome, 'quickshell', 'ii', 'scripts', 'colors', 'switchwall.sh')
-  ];
-
-  for (const candidate of candidates) {
-    if (await pathExists(candidate)) {
-      return candidate;
-    }
-  }
-
-  return null;
-}
-
 async function discoverHyprlandOutputs() {
   try {
     const { execFile } = await import('node:child_process');
@@ -208,9 +227,12 @@ async function discoverHyprlandOutputs() {
   }
 }
 
-export function buildWallpaperEngineArgs({ assetsDir, wallpaperPath, outputs, properties, settings = {} }) {
+export function buildWallpaperEngineArgs({ assetsDir, wallpaperPath, outputs, properties, settings = {}, layer }) {
   const args = settings.playMusic ? ['--volume', String(settings.volume ?? 50)] : ['--silent'];
   args.push('--assets-dir', assetsDir);
+  if (layer) {
+    args.push('--layer', layer);
+  }
   const { scaling } = settings;
   const visibleOutputs = Array.isArray(outputs) ? outputs.filter(Boolean) : [];
 
@@ -251,15 +273,29 @@ export function buildWallpaperEngineArgs({ assetsDir, wallpaperPath, outputs, pr
   return args;
 }
 
+// Only "fill" and "default" crop the wallpaper, and the engine reports no mouse
+// position when mouse interaction is off.
+export function wantsMousePan(settings = {}) {
+  return settings.mousePan !== false
+    && settings.mouseInteractive !== false
+    && !['fit', 'stretch'].includes(settings.scaling);
+}
+
+// Fitting a phone-shaped wallpaper leaves most of the screen empty. Fill the
+// width instead and let the mouse reveal the rest, unless the user turned it off.
+export function settingsForAsset(settings = {}, asset) {
+  const filled = { ...settings, scaling: 'fill' };
+  return asset?.portrait && wantsMousePan(filled) ? filled : settings;
+}
+
+export const isWebWallpaper = (asset) => String(asset?.type).toLowerCase() === 'web';
+
 const STARTUP_GRACE_MS = 1500;
 const LOG_DIR = path.join(os.homedir(), '.cache', 'wallpaper-center', 'logs');
 
 function describeStartupFailure({ stderr, code, signal, error }) {
-  const lastStderrLine = (stderr ?? '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .pop();
+  const lines = (stderr ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+  const lastStderrLine = lines.findLast((line) => /error|fail|cannot|could not/i.test(line)) ?? lines.at(-1);
 
   if (lastStderrLine) {
     return lastStderrLine;
@@ -290,10 +326,11 @@ async function openBackendLog(command) {
 //
 // Backends must outlive this app: they run in their own session and write
 // stderr to a file, because a pipe would kill them with SIGPIPE once we exit.
-export async function spawnBackend(command, args) {
+export async function spawnBackend(command, args, env = {}) {
   const { logPath, handle } = await openBackendLog(command);
   const child = spawn(command, args, {
     detached: true,
+    env: { ...process.env, ...env },
     stdio: ['ignore', 'ignore', handle ? handle.fd : 'ignore']
   });
 
@@ -371,13 +408,17 @@ export function createWallpaperProcessController() {
 
   // Starts the new backend before touching the current one, so a failed attempt
   // keeps the wallpaper the user already had.
-  async function launch({ backend, command, args, trace, failurePrefix }) {
+  async function launch({ backend, command, args, env, trace, failurePrefix }) {
     const previousEngines = await listEnginePids();
     if (activeBackend !== ENGINE) {
       await stopActiveProcess(); // e.g. a switchwall.sh that is still working
     }
 
-    const attempt = await spawnBackend(command, args);
+    let attempt = await spawnBackend(command, args, env);
+    if (!attempt.started && env) {
+      // An engine update may break the extension: the wallpaper matters more.
+      attempt = await spawnBackend(command, args);
+    }
     if (!attempt.started) {
       return finish({ backend, args, ...trace }, {
         started: false,
@@ -385,8 +426,11 @@ export function createWallpaperProcessController() {
       });
     }
 
-    killPids(previousEngines);
     adoptProcess(attempt, backend);
+    if (backend === ENGINE && previousEngines.length > 0) {
+      await waitUntilVisible(attempt.child);
+    }
+    await killPids(previousEngines);
     return finish({ backend, args, ...trace }, { started: true, backend });
   }
 
@@ -415,16 +459,37 @@ export function createWallpaperProcessController() {
       }
 
       const outputs = await discoverHyprlandOutputs();
+      const properties = settings?.wallpaperProperties?.[selectedWallpaper.wallpaperId];
+      const web = isWebWallpaper(asset);
+      const effectiveSettings = settingsForAsset(settings, asset);
+      const extensions = web
+        ? await Promise.all([prepareExtension('webBrowser'), findBrowserLibrary()])
+        : [wantsMousePan(effectiveSettings) ? await prepareExtension('mousePan') : null];
+      if (web && extensions.includes(null)) {
+        return fail(ENGINE, 'Los wallpapers web necesitan un compilador de C (cc) y la biblioteca libcef.so de linux-wallpaperengine.');
+      }
+
+      const preload = [...extensions, process.env.LD_PRELOAD].filter(Boolean).join(':');
       return launch({
         backend: ENGINE,
         command: ENGINE,
         args: buildWallpaperEngineArgs({
           assetsDir,
-          wallpaperPath: asset.sourcePath,
+          // The engine does not hand properties to web pages, so their copy does.
+          wallpaperPath: web ? await prepareWebWallpaper(asset.sourcePath, properties) : asset.sourcePath,
           outputs,
-          properties: settings?.wallpaperProperties?.[selectedWallpaper.wallpaperId],
-          settings
+          properties: web ? undefined : properties,
+          settings: effectiveSettings,
+          layer: await isShellPatched() ? 'background' : undefined
         }),
+        env: preload
+          ? {
+              LD_PRELOAD: preload,
+              ...(effectiveSettings !== settings && { WC_COVER: '1' }),
+              ...(web && { TMPDIR: await prepareBrowserFolder() }),
+              ...(web && !settings?.playMusic && { WC_MUTE_BROWSER: '1' })
+            }
+          : undefined,
         trace: { ...trace, assetsDir, outputs },
         failurePrefix: 'linux-wallpaperengine falló al iniciar'
       });
@@ -437,8 +502,13 @@ export function createWallpaperProcessController() {
     // through switchwall.sh, which also handles video wallpapers via mpvpaper.
     // A bare swww/hyprpaper backend would be hidden behind the shell background.
     if (isImage || isVideo) {
-      const end4Script = await discoverEnd4SwitchScript();
+      const end4Script = await findSwitchScript();
       if (end4Script) {
+        // switchwall.sh reports success even when it cannot play the video.
+        const missing = isVideo ? await findMissingCommands(['mpvpaper', 'ffmpeg']) : [];
+        if (missing.length > 0) {
+          return fail('end4-switchwall', `Para usar videos locales falta instalar: ${missing.join(', ')}.`);
+        }
         return launch({
           backend: 'end4-switchwall',
           command: 'bash',
@@ -470,6 +540,10 @@ export function createWallpaperProcessController() {
   }
 
   return {
+    // An engine that is still loading, or stuck, shows nothing.
+    async isEngineVisible() {
+      return ((await listVisibleEnginePids()) ?? (await listEnginePids())).length > 0;
+    },
     async isEngineRunning() {
       return (await listEnginePids()).length > 0;
     },
@@ -481,25 +555,28 @@ export function createWallpaperProcessController() {
       queue = next.catch(() => {});
       return next;
     },
-    async stop() {
-      await stopActiveProcess();
-      return { stopped: true };
+    // Stops every engine, including ones started by an earlier session.
+    stop() {
+      const next = queue.then(async () => {
+        await stopActiveProcess();
+        await killPids(await listEnginePids());
+        return { stopped: true };
+      });
+      queue = next.catch(() => {});
+      return next;
     },
-    async listWallpaperProperties(assetSourcePath) {
-      const hasEngine = await commandExists('linux-wallpaperengine');
-      if (!hasEngine || !assetSourcePath) {
+    // "values" are the ones the user changed: they decide which properties show.
+    async listWallpaperProperties(assetSourcePath, values = {}) {
+      if (!assetSourcePath) {
         return [];
       }
-
-      try {
-        const { execFile } = await import('node:child_process');
-        const execFileAsync = promisify(execFile);
-        const { stdout } = await execFileAsync('linux-wallpaperengine', ['--list-properties', assetSourcePath]);
-        const lines = stdout.split('\n').filter(Boolean);
-        return parseWallpaperProperties(lines);
-      } catch {
-        return [];
+      const own = await readProjectProperties(assetSourcePath);
+      if (own) {
+        return visibleProperties(own, values);
       }
+      const { stdout } = await promisify(execFile)(ENGINE, ['--list-properties', assetSourcePath], { timeout: 15000 })
+        .catch((error) => error); // it may print them and crash afterwards
+      return parseWallpaperProperties((stdout ?? '').split('\n').filter(Boolean));
     },
     getDiagnostics() {
       return {

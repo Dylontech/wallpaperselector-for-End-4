@@ -25,7 +25,8 @@ npm run build:linux
 ## Integración con end-4
 
 Mirá [`END4_INTEGRATION.md`](./END4_INTEGRATION.md) para integrar Wallpaper Center
-en tu setup de end-4 dots-hyprland (botón en la barra de Quickshell + keybinding).
+en tu setup de end-4 dots-hyprland: panel nativo, colores del sistema, reloj encima del
+wallpaper y restauración al iniciar sesión.
 
 ## Favoritos desde el teclado
 
@@ -36,9 +37,13 @@ wallpaper-center-favorite next   # SUPER + ALT + →
 wallpaper-center-favorite prev   # SUPER + ALT + ←
 ```
 
-`install-end4.sh` instala el comando (`scripts/wallpaper-center-favorite`) y agrega los
-atajos a Hyprland. Si la app está cerrada, el primer cambio tarda unos segundos y la app
-queda 5 minutos en espera, sin ventana, para que los siguientes sean inmediatos.
+`install-end4.sh` instala el comando y agrega los atajos a Hyprland.
+
+## Servicio en segundo plano
+
+`npm run daemon` ejecuta la aplicación sin ventana: restaura el último wallpaper y atiende al
+panel de end-4, a los atajos y a la ventana de Electron por el socket
+`$XDG_RUNTIME_DIR/wallpaper-center.sock`. Sin el servicio, la ventana funciona sola.
 
 ## Development
 

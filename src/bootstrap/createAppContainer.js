@@ -5,6 +5,7 @@ import { createJsonStateStore } from '../infrastructure/storage/JsonStateStore.j
 import { createSettingsRepository } from '../infrastructure/storage/SettingsRepository.js';
 import { createMemoryDashboardRepository } from '../infrastructure/storage/MemoryDashboardRepository.js';
 import { ENGINE, createWallpaperProcessController } from '../infrastructure/wallpaper/WallpaperProcessController.js';
+import { createSystemColors } from '../infrastructure/end4/end4.js';
 import { createGetDashboardState } from '../core/application/GetDashboardState.js';
 import { createScanLibrary } from '../core/application/ScanLibrary.js';
 import { createRefreshMonitors } from '../core/application/RefreshMonitors.js';
@@ -31,11 +32,25 @@ export function createAppContainer() {
     dashboardRepository
   });
 
-  const scanLibrary = createScanLibrary({
+  const scan = createScanLibrary({
     libraryScanner,
     dashboardRepository,
     events
   });
+  let scanning = null;
+
+  // Callers that arrive during a scan share it.
+  function scanLibrary() {
+    scanning ??= scan().finally(() => { scanning = null; });
+    return scanning;
+  }
+
+  // Right after starting, requests can arrive before the first scan ends.
+  async function ensureLibrary() {
+    if ((await dashboardRepository.load()).library.length === 0) {
+      await scanLibrary();
+    }
+  }
 
   const refreshMonitors = createRefreshMonitors({
     monitorProvider,
@@ -51,7 +66,8 @@ export function createAppContainer() {
     void monitorProvider.start();
   }
 
-  const applyWallpaper = createApplyWallpaper({
+  const applySystemColors = createSystemColors({ store });
+  const applySelection = createApplyWallpaper({
     wallpaperController,
     settingsRepository,
     dashboardRepository,
@@ -59,14 +75,63 @@ export function createAppContainer() {
     events
   });
 
+  async function updateSystemColors(wallpaperId) {
+    const { library, settings } = await dashboardRepository.load();
+    if (settings.systemColors) {
+      await applySystemColors(library.find((item) => item.id === wallpaperId)?.thumbnailPath);
+    }
+  }
+
+  // "live" tells the shell that an animated wallpaper is on screen. The service
+  // checks it regularly, because the engine can take a while to draw.
+  async function setLive(live) {
+    if ((await dashboardRepository.load()).live !== live) {
+      events.emit('dashboard:changed', await dashboardRepository.save({ live }));
+    }
+  }
+
+  async function checkLive() {
+    await setLive(await wallpaperController.isEngineVisible());
+  }
+
+  async function applyWallpaper(payload) {
+    await ensureLibrary();
+    const result = await applySelection(payload);
+    if (result.started) {
+      await checkLive();
+      if (result.selectedWallpaper.backend === ENGINE) {
+        void updateSystemColors(result.selectedWallpaper.wallpaperId);
+      }
+    }
+    return result;
+  }
+
+  // Another program took over the background, or the user wants none.
+  async function stopWallpaper() {
+    await wallpaperController.stop();
+    store.set('selectedWallpaper', null);
+    await dashboardRepository.save({ selectedWallpaper: null });
+    await setLive(false);
+  }
+
+  // The engine does not survive a logout. end-4 restores pictures by itself.
+  async function restoreWallpaper({ attempts = 40, delayMs = 500 } = {}) {
+    const saved = store.get('selectedWallpaper');
+    if (saved?.backend !== ENGINE || await wallpaperController.isEngineRunning()) {
+      return null;
+    }
+    // At login the monitors may not be ready yet.
+    for (let attempt = 0; attempt < attempts && (await refreshMonitors()).length === 0; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+    return applyWallpaper(saved);
+  }
+
   const curateLibrary = createCurateLibrary({ dashboardRepository, store, events });
   const cycleThroughFavorites = createCycleFavorite({ dashboardRepository, store, applyWallpaper });
 
   async function cycleFavorite(step) {
-    const { library } = await dashboardRepository.load();
-    if (library.length === 0) {
-      await scanLibrary();
-    }
+    await ensureLibrary();
     return cycleThroughFavorites(step);
   }
 
@@ -84,6 +149,12 @@ export function createAppContainer() {
       const { selectedWallpaper } = await dashboardRepository.load();
       if (selectedWallpaper?.backend === ENGINE && await wallpaperController.isEngineRunning()) {
         await applyWallpaper(selectedWallpaper);
+      }
+    }
+    if (!previous.systemColors && next.systemColors) {
+      const { selectedWallpaper, live } = await dashboardRepository.load();
+      if (live && selectedWallpaper) {
+        void updateSystemColors(selectedWallpaper.wallpaperId);
       }
     }
     return next;
@@ -116,6 +187,9 @@ export function createAppContainer() {
     scanLibrary,
     refreshMonitors,
     applyWallpaper,
+    stopWallpaper,
+    restoreWallpaper,
+    checkLive,
     cycleFavorite,
     ...curateLibrary,
     updateSettings,
@@ -125,12 +199,14 @@ export function createAppContainer() {
         wallpaper: typeof wallpaperController?.getDiagnostics === 'function' ? wallpaperController.getDiagnostics() : null
       };
     },
-    async getWallpaperProperties(assetSourcePath) {
-      const { library } = await dashboardRepository.load();
-      if (!library.some((item) => item.sourcePath === assetSourcePath)) {
+    // Without "values", the saved ones decide which properties are visible.
+    async getWallpaperProperties(assetSourcePath, values) {
+      const { library, settings } = await dashboardRepository.load();
+      const asset = library.find((item) => item.sourcePath === assetSourcePath);
+      if (!asset) {
         return [];
       }
-      return wallpaperController.listWallpaperProperties(assetSourcePath);
+      return wallpaperController.listWallpaperProperties(assetSourcePath, values ?? settings.wallpaperProperties?.[asset.id]);
     },
     subscribe
   };

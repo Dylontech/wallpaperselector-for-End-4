@@ -1,32 +1,31 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
-import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAppContainer } from '../src/bootstrap/createAppContainer.js';
 import { registerIpcHandlers } from './ipc.js';
-import { startShortcutServer } from './shortcutServer.js';
+import { startAppServer } from '../src/infrastructure/ipc/appServer.js';
+import { connectRemoteContainer } from '../src/infrastructure/ipc/remoteContainer.js';
+import { createStatePublisher } from '../src/infrastructure/ipc/statePublisher.js';
+import { notify } from '../src/infrastructure/notify.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Disable GPU acceleration by default (prevents crash on systems without
-// a compatible GPU/GL stack). Set WC_ENABLE_GPU=1 to re-enable.
-if (process.env.WC_ENABLE_GPU !== '1') {
+// Drawing without the GPU makes Electron crash when a window closes after some
+// use, so it is only an escape hatch for systems with a broken GPU driver.
+if (process.env.WC_DISABLE_GPU === '1') {
   app.disableHardwareAcceleration();
-  app.commandLine.appendSwitch('disable-gpu');
-  app.commandLine.appendSwitch('disable-software-rasterizer');
-  app.commandLine.appendSwitch('in-process-gpu');
 }
 
 // Wayland itself is detected automatically
 app.commandLine.appendSwitch('enable-wayland-ime');
 
 const gotTheLock = app.requestSingleInstanceLock();
-const container = createAppContainer();
 
 // Command line switches meant for keyboard shortcuts.
 const CYCLE_SWITCHES = { '--next-favorite': 1, '--prev-favorite': -1 };
 
+let container = null;
 let mainWindow = null;
 let activeCycles = 0;
 let lingerTimer = null;
@@ -108,7 +107,7 @@ async function cycleFavorite(step) {
   try {
     const result = await container.cycleFavorite(step);
     if (!result.started) {
-      execFile('notify-send', ['-a', 'Wallpaper Center', 'Wallpaper Center', result.reason], () => {});
+      notify(result.reason);
     }
   } catch (error) {
     console.error('Could not change wallpaper:', error);
@@ -135,9 +134,17 @@ if (!gotTheLock) {
     void quitWhenIdle();
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
+    // The background service owns the state when it is running.
+    container = await connectRemoteContainer();
+    if (!container) {
+      container = createAppContainer();
+      startAppServer({ container, onStep: (step) => void cycleFavorite(step) });
+      if (process.env.XDG_RUNTIME_DIR) {
+        container.subscribe(createStatePublisher(path.join(process.env.XDG_RUNTIME_DIR, 'wallpaper-center')));
+      }
+    }
     registerIpcHandlers(ipcMain, container);
-    startShortcutServer((step) => void cycleFavorite(step));
     container.subscribe((nextState) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('app:stateChanged', nextState);

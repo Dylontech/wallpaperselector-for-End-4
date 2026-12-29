@@ -36,7 +36,7 @@
   };
 
   let search = '';
-  let view = 'all'; // 'all', 'favorites' or a collection id
+  let view = 'all'; // 'all', 'favorites', 'portrait' or a collection id
   let newCollectionName = '';
   let status = 'Ready';
   let reindexing = false;
@@ -105,6 +105,9 @@
   function filterByView(library, currentView, favorites, collections) {
     if (currentView === 'all') {
       return library;
+    }
+    if (currentView === 'portrait') {
+      return library.filter((item) => item.portrait);
     }
     const ids = currentView === 'favorites'
       ? favorites
@@ -190,16 +193,22 @@
 
   async function previewItem(item) {
     activePreview = item;
-    const { scaling, fps, playMusic, volume, particles, parallax, mouseInteractive } = state.settings ?? {};
-    previewSettings = { scaling, fps, playMusic, volume, particles, parallax, mouseInteractive };
+    const { scaling, fps, playMusic, volume, particles, parallax, mouseInteractive, mousePan } = state.settings ?? {};
+    previewSettings = { scaling, fps, playMusic, volume, particles, parallax, mouseInteractive, mousePan };
     previewPropValues = { ...(state.settings?.wallpaperProperties?.[item.id] ?? {}) };
     previewProperties = [];
+    await loadPreviewProperties();
+  }
 
+  // Some properties only show up for certain values of the others.
+  async function loadPreviewProperties() {
+    const item = activePreview;
+    const values = previewPropValues;
     if (item.sourceType === 'steam-workshop' || item.sourceType === 'local-folder') {
       try {
-        const props = await bridge.getWallpaperProperties(item.sourcePath);
-        // Another preview may have been opened while this one was loading.
-        if (activePreview === item) {
+        const props = await bridge.getWallpaperProperties(item.sourcePath, values);
+        // Another preview or value may have been chosen while this one was loading.
+        if (activePreview === item && previewPropValues === values) {
           previewProperties = props;
         }
       } catch (e) {
@@ -259,6 +268,12 @@
 
   function updatePreviewProp(name, value) {
     previewPropValues = { ...previewPropValues, [name]: value };
+    void loadPreviewProperties();
+  }
+
+  function resetPreviewProps() {
+    previewPropValues = {};
+    void loadPreviewProperties();
   }
 
   onMount(() => {
@@ -491,14 +506,26 @@
               <span>Mouse interaction</span>
               <input type="checkbox" bind:checked={previewSettings.mouseInteractive} />
             </label>
+            {#if previewSettings.mouseInteractive && (activePreview.portrait || !['fit', 'stretch'].includes(previewSettings.scaling))}
+              <label class="preview-control" title="Move the mouse over the desktop to see the hidden parts of tall or very wide wallpapers">
+                <span>Explore with mouse</span>
+                <input type="checkbox" bind:checked={previewSettings.mousePan} />
+              </label>
+            {/if}
           </div>
 
           {/if}
 
           {#if previewProperties.length > 0}
             <div class="preview-properties">
-              <h3>Wallpaper Properties</h3>
-              {#each previewProperties as prop}
+              <div class="panel-head">
+                <h3>Customize this wallpaper</h3>
+                <button class="btn-sm" on:click={resetPreviewProps} disabled={Object.keys(previewPropValues).length === 0}>Reset</button>
+              </div>
+              {#each previewProperties as prop (prop.name)}
+                {#if prop.type === 'title'}
+                <h4>{prop.description.startsWith('ui_') ? prop.name : prop.description}</h4>
+                {:else}
                 <label class="preview-control">
                   <span>{propLabel(prop)}</span>
 
@@ -521,6 +548,7 @@
                     <input type="text" value={previewPropValues[prop.name] ?? prop.value ?? ''} on:change={(e) => updatePreviewProp(prop.name, e.target.value)} />
                   {/if}
                 </label>
+                {/if}
               {/each}
             </div>
           {/if}
@@ -615,6 +643,7 @@
       <div class="view-row">
         <button class="view-chip" class:active={view === 'all'} on:click={() => (view = 'all')}>All</button>
         <button class="view-chip" class:active={view === 'favorites'} on:click={() => (view = 'favorites')}>♥ Favorites ({state.favorites.length})</button>
+        <button class="view-chip" class:active={view === 'portrait'} on:click={() => (view = 'portrait')}>Vertical ({state.library.filter((item) => item.portrait).length})</button>
         {#each state.collections as collection (collection.id)}
           <button class="view-chip" class:active={view === collection.id} on:click={() => (view = collection.id)}>{collection.name} ({collection.wallpaperIds.length})</button>
         {/each}
@@ -637,6 +666,7 @@
                 {/if}
                 <div class="thumbnail-topline">
                   <span class="source-badge">{item.sourceType === 'steam-workshop' ? 'Workshop' : 'Local'}</span>
+                  {#if item.portrait}<span class="source-badge" title="Fills the width; move the mouse up and down to see the rest">Vertical</span>{/if}
                   {#if state.selectedWallpaper?.wallpaperId === item.id}<span class="active-badge">Active</span>{/if}
                 </div>
                 <button

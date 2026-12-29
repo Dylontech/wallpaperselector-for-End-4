@@ -1,12 +1,17 @@
 #!/bin/sh
 # Changes to the next or previous favorite wallpaper: wallpaper-center-favorite next|prev
-# Asks the running app first and only starts it when it is closed.
+# Asks the running service (or app) first and only starts one when there is none.
 case "$1" in
     next|prev) ;;
     *) echo "Usage: $(basename "$0") next|prev" >&2; exit 2 ;;
 esac
 
+bin="$(dirname "$0")"
 curl -fs -o /dev/null --max-time 2 -X POST \
     --unix-socket "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/wallpaper-center.sock" \
-    "http://localhost/$1" 2>/dev/null \
-    || exec "$(dirname "$0")/wallpaper-center" "--$1-favorite"
+    "http://localhost/$1" 2>/dev/null && exit
+
+if [ -x "$bin/wallpaper-centerd" ]; then
+    exec "$bin/wallpaper-centerd" "--$1"
+fi
+exec "$bin/wallpaper-center" "--$1-favorite"

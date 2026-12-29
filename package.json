@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "concurrently -k \"vite\" \"wait-on http://127.0.0.1:5173 && ELECTRON_START_URL=http://127.0.0.1:5173 electron .\"",
     "start": "electron .",
+    "daemon": "node daemon/main.js",
     "build": "vite build && electron-builder",
     "build:linux": "vite build && electron-builder --linux",
     "lint": "node --check electron/main.js",

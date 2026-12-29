@@ -12,7 +12,7 @@ const api = {
   toggleInCollection: (collectionId, wallpaperId) => ipcRenderer.invoke('app:toggleInCollection', collectionId, wallpaperId),
   updateSettings: (payload) => ipcRenderer.invoke('app:updateSettings', payload),
   getDiagnostics: () => ipcRenderer.invoke('app:getDiagnostics'),
-  getWallpaperProperties: (assetSourcePath) => ipcRenderer.invoke('app:getWallpaperProperties', assetSourcePath),
+  getWallpaperProperties: (assetSourcePath, values) => ipcRenderer.invoke('app:getWallpaperProperties', assetSourcePath, values),
   onStateChanged: (callback) => {
     const listener = (_event, nextState) => callback(nextState);
     ipcRenderer.on('app:stateChanged', listener);

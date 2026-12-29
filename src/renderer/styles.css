@@ -1124,3 +1124,9 @@ select:focus-visible {
 .favorite-toggle.active {
   color: #ff7ba9;
 }
+
+.preview-properties h4 {
+  margin: 0.5rem 0 0;
+  font-size: 0.8rem;
+  color: var(--muted-ink);
+}

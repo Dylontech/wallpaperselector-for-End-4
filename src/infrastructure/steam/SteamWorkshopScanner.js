@@ -1,12 +1,17 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
 import { createWallpaperAsset } from '../../core/domain/WallpaperAsset.js';
+import { readWallpaperSize } from './wallpaperSize.js';
 
 const CACHE_DIR = path.join(os.homedir(), '.cache', 'wallpaper-center');
 const THUMBNAIL_DIR = path.join(CACHE_DIR, 'thumbnails');
 
+const THUMBNAIL_WIDTH = 480;
+const SCAN_CONCURRENCY = 8;
 const WORKSHOP_APP_ID = '431960';
 const DEFAULT_STEAM_ROOT = path.join(os.homedir(), '.local/share/Steam');
 
@@ -104,15 +109,37 @@ async function writeThumbnail(sourcePath, cachePath, fallbackMeta) {
   await ensureCacheDir();
 
   const ext = path.extname(sourcePath).toLowerCase();
-  const cacheExt = ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext) ? ext : '.svg';
-  const finalPath = cachePath.endsWith(cacheExt) ? cachePath : `${cachePath}${cacheExt}`;
+  const isImage = ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext);
+  const isVideo = ['.mp4', '.webm', '.ogv'].includes(ext);
+  const smallPath = `${cachePath}-${THUMBNAIL_WIDTH}.jpg`;
+  const copyPath = `${cachePath}${ext}`;
+  const finalPath = `${cachePath}.svg`;
 
-  if (await fileExistsSafe(finalPath)) {
-    return finalPath;
+  if (await fileExistsSafe(smallPath)) {
+    return smallPath;
   }
 
-  if (await fileExistsSafe(sourcePath) && ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)) {
-    await fs.copyFile(sourcePath, finalPath);
+  if (isImage || isVideo) {
+    try {
+      const size = `${THUMBNAIL_WIDTH}x>`; // never enlarge
+      await promisify(execFile)(...(isImage
+        ? ['magick', [`${sourcePath}[0]`, '-resize', size, '-quality', '85', smallPath]]
+        : ['ffmpeg', ['-v', 'error', '-y', '-i', sourcePath, '-frames:v', '1', '-vf', `scale=${THUMBNAIL_WIDTH}:-2`, smallPath]]));
+      await fs.rm(copyPath, { force: true }); // full-size copy made by older versions
+      return smallPath;
+    } catch {
+      // the tool is missing or cannot read the file: use the fallbacks below
+    }
+  }
+
+  if (isImage) {
+    if (!(await fileExistsSafe(copyPath))) {
+      await fs.copyFile(sourcePath, copyPath);
+    }
+    return copyPath;
+  }
+
+  if (await fileExistsSafe(finalPath)) {
     return finalPath;
   }
 
@@ -173,9 +200,7 @@ async function resolveWorkshopPreviewPath(workshopFolder, metadata) {
 }
 
 function buildAssetFromWorkshopFolder(folderPath, metadata) {
-  const resolution = metadata.resolution ?? (metadata.resolution_x && metadata.resolution_y
-    ? `${metadata.resolution_x}x${metadata.resolution_y}`
-    : 'Unknown');
+  const size = metadata._size;
   const previewSourcePath = metadata._resolvedPreviewPath ?? null;
   const fingerprint = sha1(`${folderPath}|${metadata.title ?? ''}|${metadata.author ?? ''}`);
 
@@ -184,7 +209,8 @@ function buildAssetFromWorkshopFolder(folderPath, metadata) {
     name: metadata.title ?? path.basename(folderPath),
     author: metadata.author ?? metadata.creator ?? 'Unknown',
     tags: Array.isArray(metadata.tags) ? metadata.tags : [],
-    resolution,
+    resolution: size ? `${size.width}x${size.height}` : metadata.resolution ?? 'Unknown',
+    portrait: size !== null && size.height > size.width,
     type: metadata.type ?? metadata.filetype ?? 'wallpaper-engine',
     thumbnailPath: null,
     thumbnailSourcePath: previewSourcePath,
@@ -203,6 +229,7 @@ async function scanWorkshopFolder(workshopFolder) {
   }
 
   metadata._resolvedPreviewPath = await resolveWorkshopPreviewPath(workshopFolder, metadata);
+  metadata._size = await readWallpaperSize(workshopFolder, metadata);
   return buildAssetFromWorkshopFolder(workshopFolder, metadata);
 }
 
@@ -216,6 +243,20 @@ async function attachThumbnail(item, label) {
     label: isHtml ? 'HTML' : label
   });
   item._fingerprint = cacheKey;
+}
+
+// Like Promise.all(items.map(task)), with at most "limit" tasks at once.
+async function mapWithLimit(items, limit, task) {
+  const results = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: limit }, async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await task(items[index]);
+    }
+  }));
+  return results;
 }
 
 async function discoverSteamRoots() {
@@ -320,18 +361,17 @@ export function createSteamWorkshopScanner() {
         const workshopContentPath = path.join(root, 'steamapps/workshop/content', WORKSHOP_APP_ID);
         const entries = await readDirectoryEntries(workshopContentPath);
 
-        for (const entry of entries) {
-          if (!entry.isDirectory()) {
-            continue;
-          }
-
-          const folder = path.join(workshopContentPath, entry.name);
+        const folders = entries
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => path.join(workshopContentPath, entry.name));
+        const items = await mapWithLimit(folders, SCAN_CONCURRENCY, async (folder) => {
           const item = await scanWorkshopFolder(folder);
           if (item) {
             await attachThumbnail(item, 'Workshop');
-            discovered.push(item);
           }
-        }
+          return item;
+        });
+        discovered.push(...items.filter(Boolean));
       }
 
       // scan local wallpaper paths
@@ -347,7 +387,8 @@ export function createSteamWorkshopScanner() {
         }
       }
 
-      return [...byFingerprint.values()];
+      // project.json holds megabytes that nothing outside this file needs.
+      return [...byFingerprint.values()].map(({ metadata: _metadata, _fingerprint, ...item }) => item);
     }
   };
 }

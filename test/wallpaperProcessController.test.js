@@ -12,7 +12,7 @@ process.env.HOME = home;
 test.after(() => fs.rm(home, { recursive: true, force: true }));
 
 const controllerUrl = new URL('../src/infrastructure/wallpaper/WallpaperProcessController.js', import.meta.url).href;
-const { buildWallpaperEngineArgs, parseWallpaperProperties, spawnBackend } = await import(controllerUrl);
+const { buildWallpaperEngineArgs, parseWallpaperProperties, settingsForAsset, spawnBackend, wantsMousePan } = await import(controllerUrl);
 
 const OUTPUT = `Running with: ./linux-wallpaperengine --list-properties /x
 music - combo
@@ -87,4 +87,21 @@ test('audio and rendering settings become engine flags', () => {
   assert.equal(args[args.indexOf('--volume') + 1], '0');
   assert.equal(args[args.indexOf('--fps') + 1], '60');
   assert.ok(args.includes('--disable-particles'));
+});
+
+test('mouse pan is only used when the wallpaper is cropped and the mouse is on', () => {
+  assert.equal(wantsMousePan({ scaling: 'fill' }), true);
+  assert.equal(wantsMousePan({ scaling: 'fit' }), false);
+  assert.equal(wantsMousePan({ scaling: 'fill', mousePan: false }), false);
+  assert.equal(wantsMousePan({ scaling: 'fill', mouseInteractive: false }), false);
+});
+
+test('vertical wallpapers fill the width and follow the mouse unless it is off', () => {
+  const vertical = { portrait: true };
+  const fit = { scaling: 'fit', fps: 30 };
+  assert.deepEqual(settingsForAsset(fit, vertical), { scaling: 'fill', fps: 30 });
+  assert.equal(fit.scaling, 'fit', 'the saved settings do not change');
+  assert.equal(settingsForAsset(fit, { portrait: false }).scaling, 'fit');
+  assert.equal(settingsForAsset({ ...fit, mousePan: false }, vertical).scaling, 'fit');
+  assert.equal(settingsForAsset({ ...fit, mouseInteractive: false }, vertical).scaling, 'fit');
 });
