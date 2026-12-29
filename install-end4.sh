@@ -28,6 +28,9 @@ PATCHER="${SCRIPT_DIR}/scripts/patch-end4.mjs"
 INSTALL_DIR="${HOME}/.local/bin"
 APPIMAGE_DST="${INSTALL_DIR}/wallpaper-center"
 SERVICE_DIR="${HOME}/.local/share/wallpaper-center"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
+MENU_ENTRY="${DATA_DIR}/applications/wallpaper-center.desktop"
+MENU_ICON="${DATA_DIR}/icons/hicolor/scalable/apps/wallpaper-center.svg"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/ii"
 INTERACTIVE=true
 UNINSTALL=false
@@ -55,7 +58,7 @@ ${BOLD}OPCIONES:${NC}
 ${BOLD}DESCRIPCIÓN:${NC}
     Instala el panel nativo de Wallpaper Center en Quickshell (ii), el servicio
     que restaura el wallpaper al iniciar sesión, los atajos de Hyprland y la
-    ventana completa (AppImage) en ~/.local/bin/.
+    ventana completa (AppImage) en ~/.local/bin/, con su entrada en el menú.
 
 ${BOLD}REQUISITOS:${NC}
     - Hyprland + Quickshell con config "ii" (end-4 dots)
@@ -141,6 +144,7 @@ if [ "$UNINSTALL" = true ]; then
     # En esta carpeta también puede haber wallpapers: quitar solo lo nuestro.
     rm -rf "${SERVICE_DIR:?}/daemon" "${SERVICE_DIR:?}/src" "${SERVICE_DIR:?}/package.json"
     rm -f "$INSTALL_DIR/wallpaper-centerd" "$INSTALL_DIR/wallpaper-center-favorite" "$APPIMAGE_DST"
+    rm -f "$MENU_ENTRY" "$MENU_ICON"
     ok "Desinstalado. Se conservan tus favoritos y ajustes."
     exit 0
 fi
@@ -164,6 +168,23 @@ install -m 755 "$SCRIPT_DIR/scripts/wallpaper-center-favorite" "$INSTALL_DIR/"
 printf '#!/bin/sh\nexec node "%s/daemon/main.js" "$@"\n' "$SERVICE_DIR" > "$INSTALL_DIR/wallpaper-centerd"
 chmod 755 "$INSTALL_DIR/wallpaper-centerd"
 ok "Servicio: $SERVICE_DIR"
+
+install -Dm 644 "$SCRIPT_DIR/build/icon.svg" "$MENU_ICON"
+touch "$DATA_DIR/icons/hicolor" # para que los menús vuelvan a leer los iconos
+mkdir -p "$(dirname "$MENU_ENTRY")"
+cat > "$MENU_ENTRY" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Wallpaper Center
+Comment=Animated wallpapers for Hyprland
+Comment[es]=Wallpapers animados para Hyprland
+Exec="$APPIMAGE_DST"
+Icon=wallpaper-center
+Terminal=false
+Categories=Utility;
+StartupWMClass=wallpaper-center
+EOF
+ok "Entrada del menú: $MENU_ENTRY"
 
 # ─── 2. Panel y atajos ────────────────────────────────────────────────────────
 header "Integrando el panel en end-4"

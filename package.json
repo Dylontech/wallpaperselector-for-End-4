@@ -5,6 +5,7 @@
   "license": "GPL-3.0-only",
   "type": "module",
   "main": "electron/main.js",
+  "desktopName": "wallpaper-center.desktop",
   "author": "Dylontech <dilangabrielm@gmail.com>",
   "homepage": "https://github.com/Dylontech/wallpaperselector-for-End-4",
   "scripts": {
@@ -34,6 +35,8 @@
         "AppImage"
       ],
       "category": "Utility",
+      "icon": "build/icon.png",
+      "syncDesktopName": true,
       "artifactName": "wallpaper-center.${ext}"
     }
   },

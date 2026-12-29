@@ -13,7 +13,7 @@ npm run build:linux -- --publish never
 files=(
     install-end4.sh package.json README.md END4_INTEGRATION.md
     release/wallpaper-center.AppImage
-    daemon src integrations
+    daemon src integrations docs build/icon.svg
     scripts/patch-end4.mjs scripts/wallpaper-center-favorite
 )
 if [ -f LICENSE ]; then

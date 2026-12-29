@@ -32,6 +32,7 @@ archivos modificados.
 | Panel nativo | `ii/modules/ii/wallpaperCenter/`, `ii/services/WallpaperCenter.qml` | Buscar, aplicar, favoritos, colecciones y ajustes |
 | Servicio | `~/.local/share/wallpaper-center/`, se inicia desde `~/.config/hypr/custom/execs.lua` | Guarda el estado y restaura el wallpaper al iniciar sesión |
 | Ventana completa | `~/.local/bin/wallpaper-center` | La aplicación Electron, conectada al mismo servicio |
+| Entrada del menú | `~/.local/share/applications/wallpaper-center.desktop` y su icono | Abrir la ventana desde el menú de aplicaciones |
 
 Cambios en archivos de end-4: `GlobalStates.qml`, `Config.qml`, `Background.qml`,
 `BarContent.qml` e `IllogicalImpulseFamily.qml`. Los hace `scripts/patch-end4.mjs`.
