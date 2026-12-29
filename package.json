@@ -6,7 +6,7 @@
   "type": "module",
   "main": "electron/main.js",
   "author": "Dylontech <dilangabrielm@gmail.com>",
-  "homepage": "https://github.com/Dylontech/wallpaper-center",
+  "homepage": "https://github.com/Dylontech/wallpaperselector-for-End-4",
   "scripts": {
     "dev": "concurrently -k \"vite\" \"wait-on http://127.0.0.1:5173 && ELECTRON_START_URL=http://127.0.0.1:5173 electron .\"",
     "start": "electron .",
@@ -14,7 +14,7 @@
     "build": "vite build && electron-builder",
     "build:linux": "vite build && electron-builder --linux",
     "package": "scripts/package-release.sh",
-    "lint": "node --check electron/main.js",
+    "lint": "scripts/lint.sh",
     "test": "node --test test/*.test.js"
   },
   "build": {
