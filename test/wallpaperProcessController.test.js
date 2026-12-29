@@ -12,7 +12,7 @@ process.env.HOME = home;
 test.after(() => fs.rm(home, { recursive: true, force: true }));
 
 const controllerUrl = new URL('../src/infrastructure/wallpaper/WallpaperProcessController.js', import.meta.url).href;
-const { buildWallpaperEngineArgs, parseWallpaperProperties, settingsForAsset, spawnBackend, wantsMousePan } = await import(controllerUrl);
+const { buildWallpaperEngineArgs, findImageBackend, parseWallpaperProperties, settingsForAsset, spawnBackend, wantsMousePan } = await import(controllerUrl);
 
 const OUTPUT = `Running with: ./linux-wallpaperengine --list-properties /x
 music - combo
@@ -104,4 +104,11 @@ test('vertical wallpapers fill the width and follow the mouse unless it is off',
   assert.equal(settingsForAsset(fit, { portrait: false }).scaling, 'fit');
   assert.equal(settingsForAsset({ ...fit, mousePan: false }, vertical).scaling, 'fit');
   assert.equal(settingsForAsset({ ...fit, mouseInteractive: false }, vertical).scaling, 'fit');
+});
+
+test('images use awww, or swww where it still has the old name', async () => {
+  const withCommands = (...installed) => findImageBackend(async (command) => installed.includes(command));
+  assert.equal(await withCommands('awww', 'swww'), 'awww');
+  assert.equal(await withCommands('swww'), 'swww');
+  assert.equal(await withCommands(), null);
 });

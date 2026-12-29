@@ -18,8 +18,17 @@ Desktop app for Linux wallpaper management focused on Hyprland and animated wall
 ## Empaquetado
 
 ```bash
-npm run build:linux
-# genera: release/Wallpaper Center-0.1.0.AppImage
+npm run build:linux   # solo el AppImage: release/wallpaper-center.AppImage
+npm run package       # paquete para publicar: release/wallpaper-center-<versión>.tar.gz
+```
+
+El paquete incluye el AppImage, el servicio y el instalador, así que quien lo
+descarga no necesita compilar nada:
+
+```bash
+tar xf wallpaper-center-<versión>.tar.gz
+cd wallpaper-center-<versión>
+./install-end4.sh
 ```
 
 ## Integración con end-4
@@ -51,3 +60,7 @@ panel de end-4, a los atajos y a la ventana de Electron por el socket
 npm install
 npm run dev
 ```
+
+## Licencia
+
+[GPL-3.0](./LICENSE)

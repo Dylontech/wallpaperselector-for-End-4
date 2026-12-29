@@ -7,7 +7,8 @@ Guía para integrar **Wallpaper Center** en [end-4 dots-hyprland](https://github
 - Hyprland + Quickshell con la configuración **ii** de end-4
 - Node.js 22 o posterior y `curl`
 - `linux-wallpaperengine` para los wallpapers animados, `matugen` para los colores y `magick` para las miniaturas
-- El AppImage compilado: `npm run build:linux`
+- El paquete `wallpaper-center-<versión>.tar.gz` del release, descomprimido. Desde el código
+  fuente, compilá antes el AppImage: `npm install && npm run build:linux`
 
 ## 🚀 Instalación
 
@@ -89,7 +90,7 @@ Wallpaper Center elige el backend según el tipo de wallpaper:
 |---|---|
 | Wallpaper Engine (Steam Workshop, o carpeta con `project.json`) | `linux-wallpaperengine` |
 | Imagen o video local (`png`, `jpg`, `webp`, `mp4`, `webm`, …) en un entorno end-4 | `switchwall.sh` de ii (los videos usan `mpvpaper`) |
-| Imagen local en Hyprland sin ii | `swww` |
+| Imagen local en Hyprland sin ii | `awww` (o `swww`, su nombre anterior) |
 
 **Verticales.** Los wallpapers más altos que anchos llevan la etiqueta «Vertical». Ocupan todo
 el ancho sin deformarse y el ratón los mueve hacia arriba y hacia abajo, sea cual sea la escala
@@ -100,7 +101,7 @@ elegida. Para verlos enteros, con bordes, apagá «Explorar con el ratón».
 `WC_ENGINE_DIR`. Los visualizadores de audio se ven, pero no reaccionan a la música.
 
 En end-4, Quickshell «ii» dibuja su propio fondo, así que un backend externo
-como `swww` quedaría oculto detrás del shell. Por eso los wallpapers locales se
+como `awww` quedaría oculto detrás del shell. Por eso los wallpapers locales se
 aplican con el mismo script que usa el selector de ii:
 
 ```bash
@@ -162,8 +163,8 @@ WC_END4_SWITCHWALL=/ruta/a/switchwall.sh wallpaper-center
 ```
 
 Si el widget de diagnóstico de la app muestra
-`swww no está instalado`, significa que no encontró `switchwall.sh` y cayó al
-backend genérico `swww`. Instalá `swww` **o** corregí la ruta del script de ii.
+`awww no está instalado`, significa que no encontró `switchwall.sh` y cayó al
+backend genérico `awww`. Instalá `awww` **o** corregí la ruta del script de ii.
 
 ### Los wallpapers de Wallpaper Engine (Steam) no se aplican
 

@@ -23,7 +23,7 @@ NC=$'\033[0m' # No Color
 
 # ─── Configuración ────────────────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APPIMAGE_SRC="${SCRIPT_DIR}/release/Wallpaper Center-0.1.0.AppImage"
+APPIMAGE_SRC="${SCRIPT_DIR}/release/wallpaper-center.AppImage"
 PATCHER="${SCRIPT_DIR}/scripts/patch-end4.mjs"
 INSTALL_DIR="${HOME}/.local/bin"
 APPIMAGE_DST="${INSTALL_DIR}/wallpaper-center"
@@ -60,7 +60,8 @@ ${BOLD}DESCRIPCIÓN:${NC}
 ${BOLD}REQUISITOS:${NC}
     - Hyprland + Quickshell con config "ii" (end-4 dots)
     - Node.js 22 o posterior y curl
-    - El AppImage compilado (npm run build:linux)
+    - El AppImage: viene en el paquete del release, o se compila con
+      npm install && npm run build:linux
 EOF
     exit "${1:-0}"
 }
@@ -102,7 +103,7 @@ if [ "$UNINSTALL" = false ]; then
     if [ -s "$APPIMAGE_SRC" ]; then
         check "AppImage encontrado"
     else
-        cross "Falta el AppImage. Ejecutá primero: npm run build:linux"
+        cross "Falta el AppImage. Descargá el paquete del release, o compilalo: npm install && npm run build:linux"
     fi
     for command in linux-wallpaperengine matugen magick; do
         command -v "$command" &>/dev/null || warn "Falta $command: algunas funciones no estarán disponibles"

@@ -24,6 +24,16 @@ async function findMissingCommands(commands) {
   return commands.filter((_command, index) => !found[index]);
 }
 
+// swww was renamed to awww, with the same commands. Some systems still have the old one.
+export async function findImageBackend(exists = commandExists) {
+  for (const command of ['awww', 'swww']) {
+    if (await exists(command)) {
+      return command;
+    }
+  }
+  return null;
+}
+
 export const ENGINE = 'linux-wallpaperengine';
 const KILL_GRACE_MS = 1500;
 const DRAW_GRACE_MS = 5000;
@@ -393,7 +403,7 @@ export function createWallpaperProcessController() {
     activeBackend = backend;
     activeProcess = attempt.state === 'running' ? attempt.child : null;
     if (!activeProcess) {
-      // The backend already finished (e.g. `swww img`): nothing left to track.
+      // The backend already finished (e.g. `awww img`): nothing left to track.
       return;
     }
 
@@ -500,7 +510,7 @@ export function createWallpaperProcessController() {
 
     // end-4 (Quickshell «ii») paints its own background and switches wallpapers
     // through switchwall.sh, which also handles video wallpapers via mpvpaper.
-    // A bare swww/hyprpaper backend would be hidden behind the shell background.
+    // A bare awww/hyprpaper backend would be hidden behind the shell background.
     if (isImage || isVideo) {
       const end4Script = await findSwitchScript();
       if (end4Script) {
@@ -520,15 +530,16 @@ export function createWallpaperProcessController() {
     }
 
     if (isImage) {
-      if (!(await commandExists('swww'))) {
-        return fail('swww', 'swww no está instalado. Necesitas swww para aplicar fondos de imagen locales.');
+      const backend = await findImageBackend();
+      if (!backend) {
+        return fail('awww', 'awww no está instalado. Necesitas awww (antes llamado swww) para aplicar fondos de imagen locales.');
       }
       return launch({
-        backend: 'swww',
-        command: 'swww',
+        backend,
+        command: backend,
         args: ['img', target],
         trace,
-        failurePrefix: 'swww falló al aplicar la imagen'
+        failurePrefix: `${backend} falló al aplicar la imagen`
       });
     }
 
